@@ -1,0 +1,227 @@
+-- ============================================================================
+-- দৈনিক ফটিকছড়ি প্রবাহ (Dainik Fatickchari Probaho) — Supabase Schema & RLS
+-- ============================================================================
+-- Run this SQL in your Supabase Dashboard -> SQL Editor.
+-- IMPORTANT SECURITY STEP:
+--   Go to Authentication -> Providers -> Email (or User Signups) and
+--   TURN OFF "Allow new users to sign up", then manually create the single
+--   editor account under Authentication -> Users.
+-- ============================================================================
+
+create extension if not exists "pgcrypto";
+
+-- 1. Articles Table
+create table if not exists public.articles (
+  id uuid primary key default gen_random_uuid(),
+  title text not null check (char_length(trim(title)) > 0),
+  body text not null check (char_length(trim(body)) > 0),
+  category text not null default 'ফটিকছড়ি',
+  image_url text,
+  status text not null default 'draft' check (status in ('draft', 'published')),
+  views bigint not null default 0,
+  published_at timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+alter table public.articles add column if not exists views bigint not null default 0;
+
+create index if not exists articles_created_at_idx on public.articles (created_at desc);
+create index if not exists articles_status_idx on public.articles (status);
+create index if not exists articles_views_idx on public.articles (views desc);
+
+-- Atomic view-count increment RPC (callable safely from article client component)
+create or replace function public.inc_views(aid uuid)
+returns void
+language sql
+security definer
+set search_path = public
+as $$
+  update public.articles
+  set views = coalesce(views, 0) + 1
+  where id = aid and status = 'published';
+$$;
+
+grant execute on function public.inc_views(uuid) to anon, authenticated;
+
+-- 2. Ads Table (slots: top, mid, mid2, article, side, side2)
+create table if not exists public.ads (
+  slot text primary key check (slot in ('top', 'mid', 'mid2', 'article', 'side', 'side2')),
+  active boolean not null default false,
+  image_url text,
+  title text not null default '',
+  subtitle text not null default '',
+  cta_text text not null default '',
+  width integer,
+  height integer,
+  link text not null default '',
+  updated_at timestamptz not null default now()
+);
+
+alter table public.ads drop constraint if exists ads_slot_check;
+alter table public.ads add constraint ads_slot_check check (slot in ('top', 'mid', 'mid2', 'article', 'side', 'side2'));
+alter table public.ads add column if not exists title text not null default '';
+alter table public.ads add column if not exists subtitle text not null default '';
+alter table public.ads add column if not exists cta_text text not null default '';
+
+-- Seed default ad slots
+insert into public.ads (slot, active, width, height, link)
+values
+  ('top', false, 728, 90, ''),
+  ('mid', false, 728, 90, ''),
+  ('mid2', false, 728, 90, ''),
+  ('article', false, 336, 280, ''),
+  ('side', false, 300, 250, ''),
+  ('side2', false, 300, 250, '')
+on conflict (slot) do nothing;
+
+-- 3. Settings Table (single configuration row id = 'default')
+create table if not exists public.settings (
+  id text primary key default 'default',
+  ticker text not null default '',
+  trending text not null default '',
+  categories text not null default '',
+  about text not null default '',
+  editor text not null default '',
+  address text not null default '',
+  email text not null default '',
+  phone text not null default '',
+  whatsapp text not null default '',
+  facebook text not null default '',
+  updated_at timestamptz not null default now()
+);
+
+alter table public.settings add column if not exists trending text not null default '';
+alter table public.settings add column if not exists categories text not null default '';
+alter table public.settings add column if not exists whatsapp text not null default '';
+
+insert into public.settings (id, ticker, trending, categories, about, editor, address, email, phone, whatsapp, facebook)
+values ('default', '', '', '', '', '', '', '', '', '', '')
+on conflict (id) do nothing;
+
+-- Automatically keep updated_at fresh
+create or replace function public.set_updated_at()
+returns trigger
+language plpgsql
+as $$
+begin
+  new.updated_at = now();
+  return new;
+end;
+$$;
+
+drop trigger if exists articles_set_updated_at on public.articles;
+create trigger articles_set_updated_at
+before update on public.articles
+for each row execute function public.set_updated_at();
+
+drop trigger if exists ads_set_updated_at on public.ads;
+create trigger ads_set_updated_at
+before update on public.ads
+for each row execute function public.set_updated_at();
+
+drop trigger if exists settings_set_updated_at on public.settings;
+create trigger settings_set_updated_at
+before update on public.settings
+for each row execute function public.set_updated_at();
+
+-- ============================================================================
+-- Row Level Security (RLS)
+-- Public read of published articles, active ads, and settings.
+-- Only authenticated users (your single editor account) can write.
+-- ============================================================================
+
+alter table public.articles enable row level security;
+alter table public.ads enable row level security;
+alter table public.settings enable row level security;
+
+-- Articles policies
+drop policy if exists "Public can read published articles" on public.articles;
+create policy "Public can read published articles"
+  on public.articles for select
+  using (status = 'published' or auth.role() = 'authenticated');
+
+drop policy if exists "Authenticated editor can insert articles" on public.articles;
+create policy "Authenticated editor can insert articles"
+  on public.articles for insert
+  to authenticated
+  with check (auth.role() = 'authenticated');
+
+drop policy if exists "Authenticated editor can update articles" on public.articles;
+create policy "Authenticated editor can update articles"
+  on public.articles for update
+  to authenticated
+  using (auth.role() = 'authenticated')
+  with check (auth.role() = 'authenticated');
+
+drop policy if exists "Authenticated editor can delete articles" on public.articles;
+create policy "Authenticated editor can delete articles"
+  on public.articles for delete
+  to authenticated
+  using (auth.role() = 'authenticated');
+
+-- Ads policies
+drop policy if exists "Public can read active ads" on public.ads;
+create policy "Public can read active ads"
+  on public.ads for select
+  using (active = true or auth.role() = 'authenticated');
+
+drop policy if exists "Authenticated editor can manage ads" on public.ads;
+create policy "Authenticated editor can manage ads"
+  on public.ads for all
+  to authenticated
+  using (auth.role() = 'authenticated')
+  with check (auth.role() = 'authenticated');
+
+-- Settings policies
+drop policy if exists "Public can read site settings" on public.settings;
+create policy "Public can read site settings"
+  on public.settings for select
+  using (true);
+
+drop policy if exists "Authenticated editor can update settings" on public.settings;
+create policy "Authenticated editor can update settings"
+  on public.settings for all
+  to authenticated
+  using (auth.role() = 'authenticated')
+  with check (auth.role() = 'authenticated');
+
+-- ============================================================================
+-- Supabase Storage Bucket ("media") & Policies
+-- ============================================================================
+
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values (
+  'media',
+  'media',
+  true,
+  5242880,
+  array['image/jpeg', 'image/png', 'image/webp', 'image/gif']
+)
+on conflict (id) do update
+set public = true,
+    file_size_limit = 5242880,
+    allowed_mime_types = array['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
+
+drop policy if exists "Public can view media images" on storage.objects;
+create policy "Public can view media images"
+  on storage.objects for select
+  using (bucket_id = 'media');
+
+drop policy if exists "Authenticated editor can upload media" on storage.objects;
+create policy "Authenticated editor can upload media"
+  on storage.objects for insert
+  to authenticated
+  with check (bucket_id = 'media' and auth.role() = 'authenticated');
+
+drop policy if exists "Authenticated editor can update media" on storage.objects;
+create policy "Authenticated editor can update media"
+  on storage.objects for update
+  to authenticated
+  using (bucket_id = 'media' and auth.role() = 'authenticated');
+
+drop policy if exists "Authenticated editor can delete media" on storage.objects;
+create policy "Authenticated editor can delete media"
+  on storage.objects for delete
+  to authenticated
+  using (bucket_id = 'media' and auth.role() = 'authenticated');

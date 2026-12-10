@@ -1,0 +1,2092 @@
+/* Plain CSS for দৈনিক ফটিকছড়ি প্রবাহ Public News Portal */
+/* Cohesive White & Red broadsheet palette, Hind Siliguri headlines, Noto Sans Bengali body */
+
+:root {
+  --r: #e60000;
+  --rd: #b80000;
+  --rh: #990000;
+  --k: #17171a;
+  --b: #26262a;
+  --m: #6b6b73;
+  --l: #e8e8ec;
+  --soft: #f8f8fa;
+  --band: #f5f5f7;
+  --dk: #b80000;
+}
+
+.fp-portal *,
+.fp-portal *::before,
+.fp-portal *::after {
+  box-sizing: border-box;
+}
+
+.fp-portal {
+  margin: 0;
+  padding: 0;
+  min-height: 100vh;
+  background-color: #ffffff;
+  color: var(--b);
+  font-family: var(--font-body, "Noto Sans Bengali"), "Noto Sans Bengali", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-size: 17px;
+  line-height: 1.65;
+  -webkit-font-smoothing: antialiased;
+  overflow-x: clip;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.fp-portal input,
+.fp-portal textarea {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.fp-portal img {
+  -webkit-user-drag: none;
+  user-drag: none;
+  -webkit-touch-callout: none;
+  pointer-events: none;
+}
+
+.fp-portal a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.fp-portal a:hover {
+  color: var(--r);
+}
+
+.fp-wrap {
+  max-width: 1180px;
+  margin: 0 auto;
+  padding-left: 16px;
+  padding-right: 16px;
+}
+
+.fp-serif {
+  font-family: var(--font-serif, "Hind Siliguri"), "Hind Siliguri", -apple-system, BlinkMacSystemFont, sans-serif;
+  color: var(--k);
+}
+
+/* Header */
+.fp-header {
+  background-color: #ffffff;
+  border-bottom: 1px solid var(--l);
+}
+
+.fp-header-inner {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 16px;
+  padding-top: 12px;
+  padding-bottom: 12px;
+}
+
+.fp-header-date-col {
+  justify-self: start;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.fp-header-date-line {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--k);
+  line-height: 1.45;
+  white-space: nowrap;
+}
+
+.fp-header-bongabdo {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--m);
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.fp-header-center {
+  justify-self: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.fp-logo-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 0;
+}
+
+.fp-logo-img {
+  height: 96px;
+  width: auto;
+  max-width: 92vw;
+  display: block;
+  object-fit: contain;
+}
+
+.fp-header-right {
+  justify-self: end;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.fp-search-form {
+  width: 210px;
+  display: flex;
+  align-items: stretch;
+  border: 1px solid var(--l);
+  border-radius: 2px;
+  background-color: #ffffff;
+}
+
+.fp-search-input {
+  flex: 1;
+  min-width: 0;
+  height: 38px;
+  border: none;
+  padding: 0 11px;
+  font-family: inherit;
+  font-size: 14.5px;
+  color: var(--k);
+  background: transparent;
+  outline: none;
+}
+
+.fp-search-input::placeholder {
+  color: var(--m);
+}
+
+.fp-search-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 38px;
+  border: none;
+  border-left: 1px solid var(--l);
+  background-color: var(--soft);
+  color: var(--k);
+  cursor: pointer;
+  padding: 0;
+  flex-shrink: 0;
+}
+
+.fp-search-btn:hover {
+  background-color: var(--rd);
+  color: #ffffff;
+}
+
+.fp-portal .fp-epaper-header-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--rd);
+  border-radius: 2px;
+  background-color: #ffffff;
+  color: var(--rd);
+  font-family: var(--font-serif, "Hind Siliguri"), "Hind Siliguri", sans-serif;
+  font-size: 14px;
+  font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.fp-portal .fp-epaper-header-btn:hover,
+.fp-portal .fp-epaper-header-btn--active {
+  background-color: var(--rd);
+  border-color: var(--rd);
+  color: #ffffff;
+}
+
+/* Sticky Deep Red Navigation */
+.fp-nav {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  background-color: var(--rd);
+  color: #ffffff;
+}
+
+.fp-nav-list {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.fp-nav-list::-webkit-scrollbar {
+  display: none;
+}
+
+.fp-portal .fp-nav-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 46px;
+  padding: 8px 14px;
+  color: #ffffff;
+  font-family: var(--font-serif, "Hind Siliguri"), "Hind Siliguri", sans-serif;
+  font-size: 15px;
+  font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.fp-portal .fp-nav-link:hover {
+  background-color: var(--rh);
+  color: #ffffff;
+}
+
+.fp-portal .fp-nav-link--active {
+  background-color: var(--rh);
+  color: #ffffff;
+  box-shadow: inset 0 -3px 0 #ffffff;
+}
+
+/* Ticker Strip */
+.fp-ticker-bar {
+  background-color: var(--soft);
+  border-bottom: 1px solid var(--l);
+}
+
+.fp-ticker-inner {
+  display: flex;
+  align-items: center;
+  min-height: 40px;
+  gap: 12px;
+}
+
+.fp-ticker-label {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  background-color: var(--rd);
+  color: #ffffff;
+  border: none;
+  border-radius: 2px;
+  padding: 2px 12px 0;
+  font-family: var(--font-serif, "Hind Siliguri"), "Hind Siliguri", sans-serif;
+  font-size: 13.5px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.fp-ticker-viewport {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.fp-ticker-track {
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+  animation: fp-marquee 42s linear infinite;
+}
+
+.fp-ticker-viewport:hover .fp-ticker-track {
+  animation-play-state: paused;
+}
+
+.fp-ticker-item {
+  display: inline-flex;
+  align-items: center;
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--k);
+  padding-right: 28px;
+}
+
+.fp-ticker-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  background-color: var(--r);
+  border-radius: 50%;
+  margin-right: 10px;
+  flex-shrink: 0;
+}
+
+@keyframes fp-marquee {
+  0% {
+    transform: translateX(0%);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fp-ticker-track {
+    animation: none;
+  }
+}
+
+/* Trending Row */
+.fp-trending-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 12px;
+  padding-bottom: 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.fp-trending-row::-webkit-scrollbar {
+  display: none;
+}
+
+.fp-trending-label {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--k);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.fp-trending-chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 2px 10px;
+  border: 1px solid var(--r);
+  border-radius: 2px;
+  color: var(--r);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+  background-color: #ffffff;
+}
+
+.fp-trending-chip:hover {
+  background-color: var(--r);
+  color: #ffffff !important;
+}
+
+/* Main Spacing */
+.fp-main {
+  padding-top: 16px;
+  padding-bottom: 40px;
+}
+
+.fp-sec {
+  margin-top: 32px;
+}
+
+.fp-sec-first {
+  margin-top: 16px;
+}
+
+/* Section Heading */
+.fp-sec-heading {
+  margin: 0 0 16px;
+  font-family: var(--font-serif, "Hind Siliguri"), "Hind Siliguri", sans-serif;
+  font-size: 1.5rem;
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--k);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.fp-sec-arrow {
+  color: var(--r);
+  font-weight: 700;
+}
+
+/* Photo Frame & Clean Harmonious Neutral Fallback */
+.fp-photo-box {
+  position: relative;
+  display: block;
+  width: 100%;
+  overflow: hidden;
+  border-radius: 2px;
+  background-color: var(--soft);
+  border: 1px solid var(--l);
+}
+
+.fp-ratio-16-10 {
+  aspect-ratio: 16 / 10;
+}
+
+.fp-ratio-16-9 {
+  aspect-ratio: 16 / 9;
+}
+
+.fp-photo-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.fp-photo-blank {
+  width: 100%;
+  height: 100%;
+  background-color: #f3f3f6;
+  display: block;
+}
+
+/* Overlay media containers stay deep red when image missing so white headlines maintain high contrast */
+.fp-slider .fp-photo-blank,
+.fp-cat-lead .fp-photo-blank {
+  background-color: var(--rd);
+}
+
+.fp-photo-scrim {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.84) 0%, rgba(0, 0, 0, 0.38) 54%, rgba(0, 0, 0, 0) 100%);
+  pointer-events: none;
+}
+
+/* Hero 3-Column (or 2-Column when no side ads) */
+.fp-hero-grid {
+  display: grid;
+  grid-template-columns: 1.5fr 1fr 300px;
+  gap: 16px;
+  align-items: stretch;
+}
+
+.fp-hero-grid--no-ads {
+  grid-template-columns: 1.5fr 1fr;
+}
+
+/* Hero Slider */
+.fp-slider {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  overflow: hidden;
+  border-radius: 2px;
+  background-color: var(--rd);
+  touch-action: pan-y;
+  cursor: grab;
+}
+
+.fp-slider--dragging {
+  cursor: grabbing;
+}
+
+.fp-slider--editorial {
+  background-color: var(--soft);
+  border: 1px solid var(--l);
+  border-top: 3px solid var(--r);
+}
+
+.fp-slider-track {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  will-change: transform;
+}
+
+.fp-slide-item {
+  flex: 0 0 100%;
+  width: 100%;
+  min-width: 100%;
+  height: 100%;
+  position: relative;
+}
+
+.fp-slide-link {
+  display: block;
+  width: 100%;
+  height: 100%;
+  position: relative;
+}
+
+.fp-slide-arrow {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 3;
+  width: 32px;
+  height: 32px;
+  border: none;
+  border-radius: 50%;
+  background-color: rgba(23, 23, 26, 0.45);
+  color: #ffffff;
+  font-size: 20px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0 0 2px;
+}
+
+.fp-slide-arrow:hover {
+  background-color: var(--rd);
+}
+
+.fp-slide-arrow--prev {
+  left: 10px;
+}
+
+.fp-slide-arrow--next {
+  right: 10px;
+}
+
+.fp-slide-arrow--light-card {
+  background-color: rgba(255, 255, 255, 0.92);
+  color: var(--k);
+  border: 1px solid var(--l);
+}
+
+.fp-slide-arrow--light-card:hover {
+  background-color: var(--rd);
+  border-color: var(--rd);
+  color: #ffffff;
+}
+
+.fp-slide-editorial-body {
+  height: 100%;
+  padding: 26px 26px 40px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 10px;
+}
+
+.fp-slide-editorial-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.fp-slide-editorial-top .fp-slide-cat {
+  margin-bottom: 0;
+}
+
+.fp-slide-editorial-title {
+  margin: 4px 0 0;
+  font-family: var(--font-serif, "Hind Siliguri"), "Hind Siliguri", sans-serif;
+  font-size: 1.75rem;
+  font-weight: 700;
+  line-height: 1.3;
+  color: var(--k);
+}
+
+.fp-slide-editorial-excerpt {
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.65;
+  color: var(--b);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.fp-slide-editorial-more {
+  margin-top: 4px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--rd);
+}
+
+.fp-slide-caption {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 20px 18px 28px;
+  z-index: 2;
+}
+
+.fp-slide-cat {
+  display: inline-block;
+  background-color: var(--r);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 2px;
+  margin-bottom: 8px;
+}
+
+.fp-slide-title {
+  margin: 0;
+  font-family: var(--font-serif, "Hind Siliguri"), "Hind Siliguri", sans-serif;
+  font-size: 1.65rem;
+  font-weight: 700;
+  line-height: 1.3;
+  color: #ffffff;
+}
+
+.fp-slide-dots {
+  position: absolute;
+  right: 14px;
+  bottom: 12px;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.fp-slide-dot {
+  width: 10px;
+  height: 10px;
+  padding: 0;
+  border: 1px solid #ffffff;
+  border-radius: 50%;
+  background-color: transparent;
+  cursor: pointer;
+}
+
+.fp-slide-dot--dark {
+  border-color: var(--m);
+}
+
+.fp-slide-dot--active {
+  background-color: var(--r);
+  border-color: var(--r);
+}
+
+/* CSS-Only Radio Tabs in Hero Middle */
+.fp-hero-tabs-box {
+  position: relative;
+  border: 1px solid var(--l);
+  border-radius: 2px;
+  background-color: #ffffff;
+  min-height: 0;
+}
+
+.fp-hero-tabs-inner {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.fp-tab-radio {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.fp-tab-bar {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border-bottom: 1px solid var(--l);
+  flex-shrink: 0;
+}
+
+.fp-tab-label {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  font-family: var(--font-serif, "Hind Siliguri"), "Hind Siliguri", sans-serif;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--m);
+  background-color: var(--soft);
+  cursor: pointer;
+  border-bottom: 2px solid transparent;
+}
+
+.fp-tab-label + .fp-tab-label {
+  border-left: 1px solid var(--l);
+}
+
+#fp-tab-latest:checked ~ .fp-tab-bar label[for="fp-tab-latest"],
+#fp-tab-popular:checked ~ .fp-tab-bar label[for="fp-tab-popular"] {
+  color: var(--r);
+  background-color: #ffffff;
+  border-bottom-color: var(--r);
+}
+
+.fp-tab-panels {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.fp-tab-panel {
+  display: none;
+  padding: 4px 12px;
+}
+
+#fp-tab-latest:checked ~ .fp-tab-panels .fp-tab-panel-latest {
+  display: block;
+}
+
+#fp-tab-popular:checked ~ .fp-tab-panels .fp-tab-panel-popular {
+  display: block;
+}
+
+.fp-tab-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--l);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.45;
+  color: var(--k);
+}
+
+.fp-tab-item:last-child {
+  border-bottom: none;
+}
+
+.fp-red-bullet {
+  width: 6px;
+  height: 6px;
+  background-color: var(--r);
+  border-radius: 50%;
+  margin-top: 8px;
+  flex-shrink: 0;
+}
+
+/* Right Side Ads in Hero */
+.fp-hero-ads {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+/* Ad Box (Image, Image+Caption, or Text+CTA Card) */
+.fp-ad-wrap {
+  margin-top: 24px;
+  margin-bottom: 24px;
+  display: flex;
+  justify-content: center;
+}
+
+.fp-ad-box {
+  position: relative;
+  display: block;
+  width: 100%;
+  margin: 0 auto;
+  border: 1px solid #e6e7ec;
+  background-color: var(--soft);
+  border-radius: 2px;
+  overflow: hidden;
+  max-width: var(--ad-max-w, 728px);
+  aspect-ratio: var(--ad-ratio, 728 / 90);
+}
+
+.fp-ad-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.fp-ad-img-caption {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 6px 12px;
+  background-color: rgba(23, 23, 26, 0.78);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.fp-ad-cta-inline {
+  background-color: var(--r);
+  color: #ffffff;
+  padding: 2px 8px;
+  border-radius: 2px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.fp-ad-box--text {
+  aspect-ratio: auto;
+  min-height: 82px;
+  border: 1px solid var(--l);
+  border-left: 4px solid var(--r);
+  background-color: #ffffff;
+  padding: 14px 18px;
+  transition: border-color 0.15s ease;
+}
+
+.fp-ad-box--text:hover {
+  border-color: var(--r);
+}
+
+.fp-ad-text-inner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+}
+
+.fp-ad-badge {
+  display: inline-block;
+  padding: 2px 7px;
+  border: 1px solid var(--l);
+  border-radius: 2px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--m);
+  background-color: var(--soft);
+  flex-shrink: 0;
+}
+
+.fp-ad-text-copy {
+  flex: 1;
+  min-width: 180px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.fp-ad-text-title {
+  font-family: var(--font-serif, "Hind Siliguri"), "Hind Siliguri", sans-serif;
+  font-size: 1.05rem;
+  font-weight: 700;
+  line-height: 1.35;
+  color: var(--k);
+}
+
+.fp-ad-text-sub {
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: var(--m);
+}
+
+.fp-ad-text-cta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 7px 14px;
+  background-color: var(--rd);
+  color: #ffffff;
+  border-radius: 2px;
+  font-family: var(--font-serif, "Hind Siliguri"), "Hind Siliguri", sans-serif;
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* Grids */
+.fp-grid-4 {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.fp-card {
+  display: flex;
+  flex-direction: column;
+}
+
+.fp-card-title {
+  margin: 8px 0 4px;
+  font-family: var(--font-serif, "Hind Siliguri"), "Hind Siliguri", sans-serif;
+  font-size: 1.04rem;
+  font-weight: 700;
+  line-height: 1.4;
+  color: var(--k);
+}
+
+.fp-meta-time {
+  margin: 0;
+  font-size: 13px;
+  color: var(--m);
+}
+
+.fp-excerpt {
+  margin: 6px 0 0;
+  font-size: 15px;
+  line-height: 1.6;
+  color: var(--b);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* Section 5: Fatikchari 1 Lead + 2x2 */
+.fp-split-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 20px;
+  align-items: start;
+}
+
+.fp-lead-title {
+  margin: 12px 0 8px;
+  font-family: var(--font-serif, "Hind Siliguri"), "Hind Siliguri", sans-serif;
+  font-size: 1.35rem;
+  font-weight: 700;
+  line-height: 1.35;
+  color: var(--k);
+}
+
+.fp-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+/* Section 6: Chattogram Centered Lead + 2 on each side */
+.fp-ctg-grid {
+  display: grid;
+  grid-template-columns: 1fr 1.6fr 1fr;
+  gap: 20px;
+  align-items: start;
+}
+
+.fp-ctg-side {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+/* Section 7: Sports Band (soft clean tint) */
+.fp-band-section {
+  background-color: var(--band);
+  border-top: 1px solid var(--l);
+  border-bottom: 1px solid var(--l);
+  padding-top: 32px;
+  padding-bottom: 32px;
+  margin-top: 32px;
+}
+
+.fp-sports-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 24px;
+  row-gap: 0;
+}
+
+.fp-sports-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--l);
+}
+
+.fp-sports-thumb {
+  width: 160px;
+  height: 104px;
+  flex-shrink: 0;
+  border-radius: 2px;
+  overflow: hidden;
+  border: 1px solid var(--l);
+  background-color: #ffffff;
+}
+
+.fp-sports-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.fp-sports-title {
+  margin: 0;
+  font-family: var(--font-serif, "Hind Siliguri"), "Hind Siliguri", sans-serif;
+  font-size: 1.05rem;
+  font-weight: 700;
+  line-height: 1.4;
+  color: var(--k);
+}
+
+/* Section 8: Three-Category Blocks */
+.fp-cat3-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 24px;
+  align-items: start;
+}
+
+.fp-cat-lead {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  border-radius: 2px;
+  overflow: hidden;
+  background-color: var(--rd);
+}
+
+.fp-cat-lead--editorial {
+  aspect-ratio: auto;
+  background-color: var(--soft);
+  border: 1px solid var(--l);
+  border-top: 3px solid var(--r);
+  padding: 16px;
+}
+
+.fp-cat-lead-kicker {
+  display: inline-block;
+  color: var(--rd);
+  font-size: 12px;
+  font-weight: 700;
+  margin-bottom: 6px;
+}
+
+.fp-cat-lead-editorial-title {
+  margin: 0 0 8px;
+  font-family: var(--font-serif, "Hind Siliguri"), "Hind Siliguri", sans-serif;
+  font-size: 1.15rem;
+  font-weight: 700;
+  line-height: 1.38;
+  color: var(--k);
+}
+
+.fp-cat-lead-editorial-excerpt {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--b);
+}
+
+.fp-cat-lead-title {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 2;
+  margin: 0;
+  padding: 14px 12px 10px;
+  font-family: var(--font-serif, "Hind Siliguri"), "Hind Siliguri", sans-serif;
+  font-size: 1.08rem;
+  font-weight: 700;
+  line-height: 1.35;
+  color: #ffffff;
+}
+
+.fp-cat-list {
+  margin-top: 8px;
+}
+
+.fp-cat-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--l);
+}
+
+.fp-cat-row:last-child {
+  border-bottom: none;
+}
+
+.fp-cat-thumb {
+  width: 84px;
+  height: 60px;
+  flex-shrink: 0;
+  border-radius: 2px;
+  overflow: hidden;
+  border: 1px solid var(--l);
+  background-color: var(--soft);
+}
+
+.fp-cat-row-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.fp-cat-row-title {
+  margin: 0 0 4px;
+  font-family: var(--font-serif, "Hind Siliguri"), "Hind Siliguri", sans-serif;
+  font-size: 0.96rem;
+  font-weight: 700;
+  line-height: 1.38;
+  color: var(--k);
+}
+
+/* Article Detail Page (/news/[id]) */
+.fp-article-wrap {
+  max-width: 900px;
+  margin: 0 auto;
+  padding: 28px 16px 48px;
+}
+
+.fp-article-title {
+  margin: 0 0 12px;
+  font-family: var(--font-serif, "Hind Siliguri"), "Hind Siliguri", sans-serif;
+  font-size: 2.1rem;
+  font-weight: 700;
+  line-height: 1.28;
+  color: var(--k);
+}
+
+.fp-article-byline {
+  padding-bottom: 12px;
+  margin-bottom: 18px;
+  border-bottom: 1px solid var(--l);
+}
+
+.fp-article-reporter {
+  margin: 0 0 2px;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--k);
+}
+
+.fp-portal .fp-article-cat {
+  color: var(--rd);
+  font-weight: 700;
+}
+
+.fp-article-meta {
+  margin: 0;
+  font-size: 13px;
+  color: var(--m);
+}
+
+.fp-article-photo {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 2px;
+  overflow: hidden;
+  border: 1px solid var(--l);
+  background-color: var(--soft);
+  margin-bottom: 22px;
+}
+
+.fp-article-photo--fallback {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  background-color: #f4f5f7;
+  padding: 20px;
+  text-align: center;
+}
+
+.fp-article-fallback-logo {
+  height: 58px;
+  width: auto;
+  max-width: 70%;
+  object-fit: contain;
+  opacity: 0.72;
+}
+
+.fp-article-fallback-caption {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--m);
+}
+
+.fp-article-body {
+  font-size: 1.07rem;
+  line-height: 1.9;
+  color: var(--b);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.fp-article-body p {
+  margin: 0 0 18px;
+}
+
+.fp-article-footer-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  margin-top: 22px;
+  padding-top: 16px;
+  border-top: 1px solid var(--l);
+}
+
+.fp-article-topics {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.fp-article-topics-label {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--m);
+}
+
+.fp-portal .fp-topic-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border: 1px solid var(--l);
+  border-radius: 2px;
+  background-color: var(--soft);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--k);
+}
+
+.fp-portal .fp-topic-chip:hover {
+  border-color: var(--r);
+  color: var(--r);
+}
+
+.fp-share-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.fp-portal .fp-share-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 4px 12px;
+  border-radius: 3px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.fp-portal .fp-share-btn svg {
+  color: #ffffff;
+  flex-shrink: 0;
+}
+
+.fp-portal .fp-share-btn--fb {
+  background-color: #1877f2;
+  border: 1px solid #1877f2;
+  color: #ffffff;
+}
+
+.fp-portal .fp-share-btn--wa {
+  background-color: #25d366;
+  border: 1px solid #25d366;
+  color: #ffffff;
+}
+
+.fp-portal .fp-share-btn--msg {
+  background-color: #0084ff;
+  border: 1px solid #0084ff;
+  color: #ffffff;
+}
+
+.fp-portal .fp-share-btn--fb:hover {
+  background-color: #1261cb;
+  border-color: #1261cb;
+  color: #ffffff;
+}
+
+.fp-portal .fp-share-btn--wa:hover {
+  background-color: #1eb857;
+  border-color: #1eb857;
+  color: #ffffff;
+}
+
+.fp-portal .fp-share-btn--msg:hover {
+  background-color: #006ee6;
+  border-color: #006ee6;
+  color: #ffffff;
+}
+
+.fp-prev-next {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 20px;
+  margin-top: 28px;
+  padding: 18px 0;
+  border-top: 1px solid var(--l);
+  border-bottom: 1px solid var(--l);
+}
+
+.fp-prev-next-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.fp-prev-next-item--right {
+  text-align: right;
+  border-left: 1px solid var(--l);
+  padding-left: 20px;
+}
+
+.fp-prev-next-label {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--m);
+}
+
+.fp-prev-next-title {
+  font-family: var(--font-serif, "Hind Siliguri"), "Hind Siliguri", sans-serif;
+  font-size: 0.98rem;
+  font-weight: 700;
+  line-height: 1.4;
+  color: var(--k);
+}
+
+.fp-related-text-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  padding: 12px;
+  aspect-ratio: 16 / 10;
+  border: 1px solid var(--l);
+  border-top: 2px solid var(--r);
+  border-radius: 2px;
+  background-color: var(--soft);
+  overflow: hidden;
+}
+
+.fp-related-excerpt {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--b);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* E-Paper (/epaper) Broadsheet Edition */
+.fp-epaper-wrap {
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 20px 16px 48px;
+}
+
+.fp-epaper-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 16px;
+  padding: 12px 14px;
+  background-color: var(--soft);
+  border: 1px solid var(--l);
+  border-radius: 2px;
+}
+
+.fp-ep-date-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+}
+
+.fp-ep-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 40px;
+  min-width: 38px;
+  padding: 0 12px;
+  border: 1px solid var(--l);
+  border-radius: 2px;
+  background-color: #ffffff;
+  color: var(--k);
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.fp-portal .fp-ep-btn:hover {
+  border-color: var(--r);
+  color: var(--r);
+}
+
+.fp-ep-btn--disabled {
+  opacity: 0.4;
+  pointer-events: none;
+}
+
+.fp-ep-date-input {
+  height: 40px;
+  min-width: 128px;
+  flex: 0 1 156px;
+  border: 1px solid var(--l);
+  border-radius: 2px;
+  padding: 0 8px;
+  font-family: inherit;
+  font-size: 14px;
+  color: var(--k);
+  background-color: #ffffff;
+}
+
+.fp-ep-pages-nav {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  margin-bottom: 16px;
+}
+
+.fp-ep-pages-nav::-webkit-scrollbar {
+  display: none;
+}
+
+.fp-portal .fp-ep-page-tab {
+  display: inline-flex;
+  align-items: center;
+  height: 38px;
+  padding: 0 14px;
+  border: 1px solid var(--l);
+  border-radius: 2px;
+  background-color: #ffffff;
+  color: var(--k);
+  font-family: var(--font-serif, "Hind Siliguri"), "Hind Siliguri", sans-serif;
+  font-size: 14px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.fp-portal .fp-ep-page-tab:hover {
+  border-color: var(--r);
+  color: var(--r);
+}
+
+.fp-portal .fp-ep-page-tab--active {
+  background-color: var(--rd);
+  border-color: var(--rd);
+  color: #ffffff;
+}
+
+.fp-portal .fp-ep-page-tab--active:hover {
+  color: #ffffff;
+}
+
+.fp-ep-print-btn {
+  margin-left: auto;
+  height: 40px;
+  padding: 0 14px;
+  border: none;
+  border-radius: 2px;
+  background-color: var(--rd);
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.fp-ep-print-btn:hover {
+  background-color: var(--rh);
+}
+
+.fp-ep-sheet {
+  background-color: #ffffff;
+  border: 1px solid #d5d7dc;
+  border-top: 4px solid var(--rd);
+  padding: 24px;
+}
+
+.fp-epaper-masthead {
+  border-bottom: 3px double var(--k);
+  padding-bottom: 12px;
+  margin-bottom: 20px;
+  text-align: center;
+}
+
+.fp-epaper-print-logo {
+  display: block;
+  height: 68px;
+  width: auto;
+  margin: 0 auto 8px;
+  object-fit: contain;
+}
+
+.fp-epaper-meta-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 8px;
+  margin-top: 8px;
+  border-top: 1px solid var(--k);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--b);
+}
+
+.fp-epaper-badge {
+  display: inline-block;
+  background-color: var(--rd);
+  color: #ffffff;
+  padding: 1px 8px;
+  border-radius: 2px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.fp-epaper-title {
+  margin: 0;
+  font-family: var(--font-serif, "Hind Siliguri"), "Hind Siliguri", sans-serif;
+  font-size: 1.35rem;
+  font-weight: 700;
+  color: var(--rd);
+}
+
+.fp-ep-lead {
+  display: grid;
+  grid-template-columns: 1.25fr 1fr;
+  gap: 20px;
+  padding-bottom: 20px;
+  margin-bottom: 20px;
+  border-bottom: 2px solid var(--k);
+}
+
+.fp-ep-lead-title {
+  margin: 6px 0 10px;
+  font-family: var(--font-serif, "Hind Siliguri"), "Hind Siliguri", sans-serif;
+  font-size: 1.65rem;
+  font-weight: 700;
+  line-height: 1.3;
+  color: var(--k);
+}
+
+.fp-ep-highlights {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 18px;
+  padding-bottom: 20px;
+  margin-bottom: 20px;
+  border-bottom: 1px solid var(--l);
+}
+
+.fp-ep-highlight-card {
+  display: flex;
+  flex-direction: column;
+  padding-right: 16px;
+  border-right: 1px solid var(--l);
+}
+
+.fp-ep-highlight-card:last-child {
+  padding-right: 0;
+  border-right: none;
+}
+
+.fp-ep-highlight-title {
+  margin: 8px 0 6px;
+  font-family: var(--font-serif, "Hind Siliguri"), "Hind Siliguri", sans-serif;
+  font-size: 1.12rem;
+  font-weight: 700;
+  line-height: 1.36;
+  color: var(--k);
+}
+
+.fp-ep-columns {
+  column-count: 3;
+  column-gap: 24px;
+  column-rule: 1px solid var(--l);
+}
+
+.fp-ep-item {
+  break-inside: avoid;
+  page-break-inside: avoid;
+  padding-bottom: 14px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid var(--l);
+}
+
+.fp-ep-item-cat {
+  display: inline-block;
+  color: var(--rd);
+  font-size: 12px;
+  font-weight: 700;
+  margin-bottom: 4px;
+}
+
+.fp-ep-item-title {
+  margin: 0 0 6px;
+  font-family: var(--font-serif, "Hind Siliguri"), "Hind Siliguri", sans-serif;
+  font-size: 1.08rem;
+  font-weight: 700;
+  line-height: 1.35;
+  color: var(--k);
+}
+
+.fp-ep-item-body {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.6;
+  color: var(--b);
+}
+
+.fp-ep-item-meta {
+  margin: 6px 0 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--m);
+}
+
+.fp-portal .fp-ep-read-more {
+  color: var(--rd);
+  font-weight: 700;
+}
+
+.fp-ep-colophon {
+  margin-top: 22px;
+  padding-top: 12px;
+  border-top: 2px solid var(--k);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--m);
+}
+
+/* Authentic Newspaper Colophon Footer */
+.fp-footer {
+  background-color: #f8f8fa;
+  border-top: 1px solid var(--l);
+  color: var(--k);
+  margin-top: 32px;
+}
+
+.fp-footer-main {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 24px;
+  padding-top: 26px;
+  padding-bottom: 26px;
+}
+
+.fp-footer-brand {
+  display: inline-flex;
+  align-items: center;
+}
+
+.fp-footer-logo-img {
+  height: 54px;
+  width: auto;
+  max-width: 100%;
+  display: block;
+  object-fit: contain;
+}
+
+.fp-footer-credits {
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.fp-footer-credit-line {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--b);
+}
+
+.fp-footer-socials {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.fp-portal .fp-social-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 4px;
+  font-family: var(--font-serif, "Hind Siliguri"), "Hind Siliguri", sans-serif;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #ffffff;
+  white-space: nowrap;
+}
+
+.fp-portal .fp-social-pill--fb {
+  background-color: #1877f2;
+  border: 1px solid #1877f2;
+  color: #ffffff;
+}
+
+.fp-portal .fp-social-pill--fb:hover {
+  background-color: #1261cb;
+  border-color: #1261cb;
+  color: #ffffff;
+}
+
+.fp-portal .fp-social-pill--wa {
+  background-color: #25d366;
+  border: 1px solid #25d366;
+  color: #ffffff;
+}
+
+.fp-portal .fp-social-pill--wa:hover {
+  background-color: #1eb857;
+  border-color: #1eb857;
+  color: #ffffff;
+}
+
+.fp-portal .fp-social-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 4px;
+  border: 1px solid var(--l);
+  background-color: #ffffff;
+  color: var(--k);
+}
+
+.fp-portal .fp-social-icon:hover {
+  background-color: var(--rd);
+  border-color: var(--rd);
+  color: #ffffff;
+}
+
+.fp-footer-bottom {
+  background-color: #f1f2f5;
+  border-top: 1px solid var(--l);
+  padding: 12px 0;
+}
+
+.fp-footer-bottom-inner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.fp-footer-bottom-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 18px;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--b);
+}
+
+.fp-footer-copy {
+  font-size: 13px;
+  color: var(--m);
+}
+
+/* Compact Floating Back-To-Top (shown only when scrolled to bottom) */
+.fp-floating-top {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 60;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 34px;
+  padding: 0 11px;
+  border: none;
+  border-radius: 4px;
+  background-color: var(--rd);
+  color: #ffffff;
+  font-family: var(--font-serif, "Hind Siliguri"), "Hind Siliguri", sans-serif;
+  font-size: 12.5px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.18);
+}
+
+.fp-floating-top:hover {
+  background-color: var(--rh);
+}
+
+/* Copy / Source Protection Toast */
+.fp-protect-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 22px;
+  transform: translateX(-50%);
+  z-index: 90;
+  background-color: #17171a;
+  color: #ffffff;
+  border-left: 3px solid var(--r);
+  border-radius: 4px;
+  padding: 10px 18px;
+  font-size: 14px;
+  font-weight: 700;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25);
+  white-space: nowrap;
+  max-width: calc(100vw - 32px);
+}
+
+.fp-empty-state {
+  border: 1px solid var(--l);
+  padding: 32px 16px;
+  text-align: center;
+  color: var(--m);
+  font-size: 16px;
+}
+
+/* Mobile Breakpoint (860px) */
+@media (max-width: 860px) {
+  .fp-header-inner {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    padding-top: 10px;
+    padding-bottom: 12px;
+  }
+
+  .fp-header-center {
+    order: 1;
+  }
+
+  .fp-header-date-col {
+    order: 2;
+    align-items: center;
+    text-align: center;
+    gap: 1px;
+  }
+
+  .fp-header-date-line {
+    font-size: 13px;
+  }
+
+  .fp-header-bongabdo {
+    font-size: 12px;
+  }
+
+  .fp-logo-img {
+    height: 70px;
+  }
+
+  .fp-header-right {
+    order: 3;
+    width: 100%;
+    margin-top: 4px;
+  }
+
+  .fp-search-form {
+    flex: 1;
+    width: auto;
+    min-width: 0;
+  }
+
+  .fp-nav-list {
+    justify-content: flex-start;
+  }
+
+  .fp-hero-grid,
+  .fp-hero-grid--no-ads {
+    grid-template-columns: 1fr;
+  }
+
+  .fp-slider--editorial {
+    aspect-ratio: auto;
+  }
+
+  .fp-slide-editorial-body {
+    padding: 18px 16px 34px;
+  }
+
+  .fp-slide-editorial-title {
+    font-size: 1.32rem;
+  }
+
+  .fp-slide-title {
+    font-size: 1.28rem;
+  }
+
+  .fp-hero-tabs-inner {
+    position: static;
+    height: 340px;
+  }
+
+  .fp-grid-4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .fp-split-2,
+  .fp-ctg-grid,
+  .fp-sports-grid,
+  .fp-cat3-grid,
+  .fp-ep-lead,
+  .fp-ep-highlights,
+  .fp-prev-next,
+  .fp-footer-main {
+    grid-template-columns: 1fr;
+  }
+
+  .fp-footer-main {
+    justify-items: center;
+    text-align: center;
+    gap: 14px;
+  }
+
+  .fp-footer-socials {
+    justify-content: center;
+  }
+
+  .fp-footer-bottom-inner {
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+  }
+
+  .fp-footer-bottom-links {
+    justify-content: center;
+  }
+
+  .fp-prev-next-item--right {
+    border-left: none;
+    padding-left: 0;
+    border-top: 1px solid var(--l);
+    padding-top: 14px;
+    text-align: left;
+  }
+
+  .fp-ep-sheet {
+    padding: 14px;
+  }
+
+  .fp-ep-highlight-card {
+    padding-right: 0;
+    border-right: none;
+    padding-bottom: 14px;
+    border-bottom: 1px solid var(--l);
+  }
+
+  .fp-ep-highlight-card:last-child {
+    padding-bottom: 0;
+    border-bottom: none;
+  }
+
+  .fp-ep-lead-title {
+    font-size: 1.32rem;
+  }
+
+  .fp-sports-thumb {
+    width: 120px;
+    height: 80px;
+  }
+
+  .fp-ep-columns {
+    column-count: 1;
+  }
+
+  .fp-article-title {
+    font-size: 1.55rem;
+  }
+}
+
+/* A4 Print Rules for /epaper */
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 12mm;
+    @bottom-center {
+      content: "দৈনিক ফটিকছড়ি প্রবাহ · পৃষ্ঠা " counter(page);
+      font-family: "Noto Sans Bengali", sans-serif;
+      font-size: 8.5pt;
+      color: #6b6b73;
+    }
+  }
+
+  * {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  .fp-portal {
+    background-color: #ffffff !important;
+    font-size: 9.5pt !important;
+    line-height: 1.45 !important;
+  }
+
+  .fp-no-print {
+    display: none !important;
+  }
+
+  .fp-epaper-wrap {
+    max-width: 100% !important;
+    padding: 0 !important;
+  }
+
+  .fp-ep-sheet {
+    border: none !important;
+    padding: 0 !important;
+  }
+
+  .fp-epaper-masthead {
+    display: block !important;
+    text-align: center !important;
+  }
+
+  .fp-epaper-print-logo {
+    display: block !important;
+    height: 56px !important;
+  }
+
+  .fp-ep-lead {
+    grid-template-columns: 1.2fr 1fr !important;
+    gap: 12px !important;
+    padding-bottom: 12px !important;
+    margin-bottom: 12px !important;
+  }
+
+  .fp-ep-highlights {
+    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+    gap: 12px !important;
+    padding-bottom: 12px !important;
+    margin-bottom: 12px !important;
+  }
+
+  .fp-ep-columns {
+    column-count: 3 !important;
+    column-gap: 16px !important;
+    column-rule: 1px solid #d5d7dc !important;
+  }
+
+  .fp-ep-item-title {
+    font-size: 10.5pt !important;
+  }
+
+  .fp-ep-item-body {
+    font-size: 9.5pt !important;
+    line-height: 1.42 !important;
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "The Meridian",
+  "description": "Independent broadsheet news portal with integrated AI-powered PDF document edition analysis and long-form editorial reader.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

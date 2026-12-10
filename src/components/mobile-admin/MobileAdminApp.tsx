@@ -1,0 +1,465 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Session } from "@supabase/supabase-js";
+import "../../styles/mobile-admin.css";
+import {
+  AdminAd,
+  AdminArticle,
+  AdminSettings,
+  isSupabaseConfigured,
+  supabase,
+} from "../../lib/supabaseClient";
+import {
+  AdIcon,
+  HomeIcon,
+  ImagePlaceholderIcon,
+  InstallIcon,
+  NewsIcon,
+  PlusIcon,
+  SearchIcon,
+  SettingsIcon,
+  SignOutIcon,
+} from "./AdminIcons";
+import { AdminLoginScreen } from "./AdminLoginScreen";
+import { AdsTab } from "./AdsTab";
+import { SettingsTab } from "./SettingsTab";
+import { StoryEditorSheet } from "./StoryEditorSheet";
+import {
+  formatRelativeTimeBn,
+  isTodayLocal,
+  parseAdminCategories,
+  toBanglaDigits,
+} from "./helpers";
+import { usePWAInstall } from "./usePWAInstall";
+
+type AdminTab = "home" | "news" | "ads" | "settings";
+type StatusFilter = "all" | "published" | "draft";
+
+const TAB_TITLES: Record<AdminTab, string> = {
+  home: "হোম",
+  news: "খবর",
+  ads: "বিজ্ঞাপন",
+  settings: "সেটিংস",
+};
+
+export const MobileAdminApp: React.FC = () => {
+  const [session, setSession] = useState<Session | null>(null);
+  const [authReady, setAuthReady] = useState<boolean>(!isSupabaseConfigured);
+  const [activeTab, setActiveTab] = useState<AdminTab>("home");
+
+  const [articles, setArticles] = useState<AdminArticle[]>([]);
+  const [ads, setAds] = useState<AdminAd[]>([]);
+  const [settings, setSettings] = useState<AdminSettings | null>(null);
+  const [loadingData, setLoadingData] = useState(false);
+
+  const [searchQuery, setSearchQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
+
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [editingArticle, setEditingArticle] = useState<AdminArticle | null>(null);
+
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+
+  const showToast = useCallback((message: string) => {
+    setToastMsg(message);
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setToastMsg(null);
+      toastTimerRef.current = null;
+    }, 2800);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
+
+  const { canInstall, promptInstall } = usePWAInstall(showToast);
+
+  useEffect(() => {
+    if (!supabase) {
+      setAuthReady(true);
+      return;
+    }
+
+    let mounted = true;
+    supabase.auth
+      .getSession()
+      .then(({ data }) => {
+        if (!mounted) return;
+        setSession(data.session ?? null);
+        setAuthReady(true);
+      })
+      .catch(() => {
+        if (!mounted) return;
+        setAuthReady(true);
+      });
+
+    const { data: authListener } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      setSession(nextSession ?? null);
+    });
+
+    return () => {
+      mounted = false;
+      authListener.subscription.unsubscribe();
+    };
+  }, []);
+
+  const loadAllData = useCallback(async () => {
+    if (!supabase || !session) return;
+    setLoadingData(true);
+    try {
+      const [articlesRes, adsRes, settingsRes] = await Promise.all([
+        supabase
+          .from("articles")
+          .select("*")
+          .order("created_at", { ascending: false }),
+        supabase.from("ads").select("*"),
+        supabase.from("settings").select("*").eq("id", "default").maybeSingle(),
+      ]);
+
+      if (articlesRes.error) throw new Error(articlesRes.error.message);
+      if (adsRes.error) throw new Error(adsRes.error.message);
+      if (settingsRes.error) throw new Error(settingsRes.error.message);
+
+      setArticles((articlesRes.data as AdminArticle[]) || []);
+      setAds((adsRes.data as AdminAd[]) || []);
+      setSettings((settingsRes.data as AdminSettings | null) || null);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "তথ্য লোড করা যায়নি");
+    } finally {
+      setLoadingData(false);
+    }
+  }, [session, showToast]);
+
+  useEffect(() => {
+    if (session) {
+      loadAllData();
+    }
+  }, [session, loadAllData]);
+
+  const handleSignOut = async () => {
+    if (!supabase) return;
+    await supabase.auth.signOut();
+    setArticles([]);
+    setAds([]);
+    setSettings(null);
+    setEditorOpen(false);
+  };
+
+  const openNewStory = () => {
+    setEditingArticle(null);
+    setEditorOpen(true);
+  };
+
+  const openEditStory = (article: AdminArticle) => {
+    setEditingArticle(article);
+    setEditorOpen(true);
+  };
+
+  const stats = useMemo(() => {
+    const total = articles.length;
+    const published = articles.filter((a) => a.status === "published").length;
+    const draft = articles.filter((a) => a.status === "draft").length;
+    const today = articles.filter((a) => isTodayLocal(a.created_at)).length;
+    return { total, published, draft, today };
+  }, [articles]);
+
+  const recentStories = useMemo(() => articles.slice(0, 5), [articles]);
+  const activeCategories = useMemo(
+    () => parseAdminCategories(settings?.categories),
+    [settings?.categories]
+  );
+
+  const filteredStories = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return articles.filter((item) => {
+      if (statusFilter !== "all" && item.status !== statusFilter) return false;
+      if (!q) return true;
+      return (
+        item.title.toLowerCase().includes(q) ||
+        item.category.toLowerCase().includes(q) ||
+        item.body.toLowerCase().includes(q)
+      );
+    });
+  }, [articles, searchQuery, statusFilter]);
+
+  if (!authReady) {
+    return (
+      <div className="mobile-admin-root ma-login-page">
+        <div className="ma-login-top-band">
+          <h1 className="ma-login-top-title">দৈনিক ফটিকছড়ি প্রবাহ</h1>
+          <p className="ma-login-top-sub">অ্যাডমিন লোড হচ্ছে...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!session) {
+    return <AdminLoginScreen onSuccess={() => undefined} />;
+  }
+
+  const renderStoryRow = (story: AdminArticle) => (
+    <button
+      key={story.id}
+      type="button"
+      className="ma-story-item"
+      onClick={() => openEditStory(story)}
+    >
+      {story.image_url ? (
+        <img src={story.image_url} alt={story.title} className="ma-story-thumb" />
+      ) : (
+        <div className="ma-story-thumb-empty" aria-hidden="true">
+          <ImagePlaceholderIcon />
+        </div>
+      )}
+      <div className="ma-story-content">
+        <h3 className="ma-story-title">{story.title}</h3>
+        <div className="ma-story-meta">
+          <span
+            className={`ma-badge ${
+              story.status === "published" ? "ma-badge-published" : "ma-badge-draft"
+            }`}
+          >
+            {story.status === "published" ? "প্রকাশিত" : "খসড়া"}
+          </span>
+          <span>{story.category}</span>
+          <span>{formatRelativeTimeBn(story.created_at)}</span>
+        </div>
+      </div>
+    </button>
+  );
+
+  return (
+    <div className="mobile-admin-root">
+      <header className="ma-appbar">
+        <div className="ma-appbar-inner">
+          <div className="ma-appbar-left">
+            <div className="ma-appbar-logo" aria-hidden="true">
+              <img
+                src="/assets/aistudio/97579625_140228637580291_7350438005678538752_n_3ec9ea5a.jpg"
+                alt=""
+                className="ma-appbar-logo-img"
+              />
+            </div>
+            <h1 className="ma-appbar-title">{TAB_TITLES[activeTab]}</h1>
+          </div>
+
+          <div className="ma-appbar-actions">
+            {canInstall && (
+              <button
+                type="button"
+                className="ma-install-chip"
+                onClick={promptInstall}
+              >
+                <InstallIcon />
+                <span>অ্যাপ ইনস্টল</span>
+              </button>
+            )}
+            <button
+              type="button"
+              className="ma-icon-btn-light"
+              onClick={handleSignOut}
+              aria-label="লগআউট করুন"
+              title="লগআউট"
+            >
+              <SignOutIcon />
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main className="ma-main">
+        {activeTab === "home" && (
+          <div className="ma-stack">
+            <button
+              type="button"
+              className="ma-btn-primary"
+              onClick={openNewStory}
+            >
+              <PlusIcon />
+              <span>নতুন খবর লিখুন</span>
+            </button>
+
+            <div className="ma-stats-grid">
+              <div className="ma-stat-card">
+                <div className="ma-stat-value ma-stat-value-red">
+                  {toBanglaDigits(stats.total)}
+                </div>
+                <div className="ma-stat-label">মোট খবর</div>
+              </div>
+              <div className="ma-stat-card">
+                <div className="ma-stat-value">{toBanglaDigits(stats.published)}</div>
+                <div className="ma-stat-label">প্রকাশিত</div>
+              </div>
+              <div className="ma-stat-card">
+                <div className="ma-stat-value">{toBanglaDigits(stats.draft)}</div>
+                <div className="ma-stat-label">খসড়া</div>
+              </div>
+              <div className="ma-stat-card">
+                <div className="ma-stat-value">{toBanglaDigits(stats.today)}</div>
+                <div className="ma-stat-label">আজকের খবর</div>
+              </div>
+            </div>
+
+            <div className="ma-section-header">
+              <h2 className="ma-section-title">সাম্প্রতিক খবর</h2>
+              <button
+                type="button"
+                className="ma-link-btn"
+                onClick={() => setActiveTab("news")}
+              >
+                সব দেখুন
+              </button>
+            </div>
+
+            {loadingData && articles.length === 0 ? (
+              <div className="ma-empty-card">খবর লোড হচ্ছে...</div>
+            ) : recentStories.length === 0 ? (
+              <div className="ma-empty-card">এখনো কোনো খবর লেখা হয়নি।</div>
+            ) : (
+              <div className="ma-story-list">
+                {recentStories.map(renderStoryRow)}
+              </div>
+            )}
+          </div>
+        )}
+
+        {activeTab === "news" && (
+          <div className="ma-stack">
+            <div className="ma-search-wrap">
+              <span className="ma-search-icon" aria-hidden="true">
+                <SearchIcon />
+              </span>
+              <input
+                type="search"
+                className="ma-search-input"
+                placeholder="খবর খুঁজুন..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+              />
+            </div>
+
+            <div className="ma-chips-row">
+              <button
+                type="button"
+                className={`ma-chip ${statusFilter === "all" ? "ma-chip-active" : ""}`}
+                onClick={() => setStatusFilter("all")}
+              >
+                সব
+              </button>
+              <button
+                type="button"
+                className={`ma-chip ${statusFilter === "published" ? "ma-chip-active" : ""}`}
+                onClick={() => setStatusFilter("published")}
+              >
+                প্রকাশিত
+              </button>
+              <button
+                type="button"
+                className={`ma-chip ${statusFilter === "draft" ? "ma-chip-active" : ""}`}
+                onClick={() => setStatusFilter("draft")}
+              >
+                খসড়া
+              </button>
+            </div>
+
+            {loadingData && articles.length === 0 ? (
+              <div className="ma-empty-card">খবর লোড হচ্ছে...</div>
+            ) : filteredStories.length === 0 ? (
+              <div className="ma-empty-card">কোনো খবর পাওয়া যায়নি।</div>
+            ) : (
+              <div className="ma-story-list">
+                {filteredStories.map(renderStoryRow)}
+              </div>
+            )}
+          </div>
+        )}
+
+        {activeTab === "ads" && (
+          <AdsTab ads={ads} onSaved={loadAllData} onToast={showToast} />
+        )}
+
+        {activeTab === "settings" && (
+          <SettingsTab settings={settings} onSaved={loadAllData} onToast={showToast} />
+        )}
+      </main>
+
+      {(activeTab === "home" || activeTab === "news") && !editorOpen && (
+        <button
+          type="button"
+          className="ma-fab"
+          onClick={openNewStory}
+          aria-label="নতুন খবর তৈরি করুন"
+        >
+          <PlusIcon />
+        </button>
+      )}
+
+      <nav className="ma-tabbar" aria-label="প্রধান নেভিগেশন">
+        <div className="ma-tabbar-inner">
+          <button
+            type="button"
+            className={`ma-tab-btn ${activeTab === "home" ? "ma-tab-btn-active" : ""}`}
+            onClick={() => setActiveTab("home")}
+          >
+            <HomeIcon />
+            <span>হোম</span>
+          </button>
+          <button
+            type="button"
+            className={`ma-tab-btn ${activeTab === "news" ? "ma-tab-btn-active" : ""}`}
+            onClick={() => setActiveTab("news")}
+          >
+            <NewsIcon />
+            <span>খবর</span>
+          </button>
+          <button
+            type="button"
+            className={`ma-tab-btn ${activeTab === "ads" ? "ma-tab-btn-active" : ""}`}
+            onClick={() => setActiveTab("ads")}
+          >
+            <AdIcon />
+            <span>বিজ্ঞাপন</span>
+          </button>
+          <button
+            type="button"
+            className={`ma-tab-btn ${activeTab === "settings" ? "ma-tab-btn-active" : ""}`}
+            onClick={() => setActiveTab("settings")}
+          >
+            <SettingsIcon />
+            <span>সেটিংস</span>
+          </button>
+        </div>
+      </nav>
+
+      {editorOpen && (
+        <StoryEditorSheet
+          article={editingArticle}
+          categories={activeCategories}
+          onClose={() => setEditorOpen(false)}
+          onSaved={async (msg) => {
+            await loadAllData();
+            showToast(msg);
+          }}
+          onToast={showToast}
+        />
+      )}
+
+      {toastMsg && (
+        <div
+          className={`ma-toast ${editorOpen ? "ma-toast-sheet-open" : ""}`}
+          role="status"
+          aria-live="polite"
+        >
+          {toastMsg}
+        </div>
+      )}
+    </div>
+  );
+};

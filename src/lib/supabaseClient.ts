@@ -1,0 +1,58 @@
+import { createClient, SupabaseClient } from "@supabase/supabase-js";
+
+export interface AdminArticle {
+  id: string;
+  title: string;
+  body: string;
+  category: string;
+  image_url: string | null;
+  status: "draft" | "published";
+  published_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export type AdminAdSlot = "top" | "mid" | "mid2" | "article" | "side" | "side2";
+
+export interface AdminAd {
+  slot: AdminAdSlot;
+  active: boolean;
+  image_url: string | null;
+  title?: string;
+  subtitle?: string;
+  cta_text?: string;
+  width: number | null;
+  height: number | null;
+  link: string;
+  updated_at?: string;
+}
+
+export interface AdminSettings {
+  id: string;
+  ticker: string;
+  trending: string;
+  categories?: string;
+  about: string;
+  editor: string;
+  address: string;
+  email: string;
+  phone: string;
+  whatsapp?: string;
+  facebook: string;
+  updated_at?: string;
+}
+
+const supabaseUrl = (import.meta.env.VITE_SUPABASE_URL as string | undefined)?.trim() || "";
+const supabaseAnonKey =
+  (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined)?.trim() || "";
+
+export const isSupabaseConfigured = Boolean(supabaseUrl && supabaseAnonKey);
+
+export const supabase: SupabaseClient | null = isSupabaseConfigured
+  ? createClient(supabaseUrl, supabaseAnonKey, {
+      auth: {
+        persistSession: true,
+        autoRefreshToken: true,
+      },
+    })
+  : null;

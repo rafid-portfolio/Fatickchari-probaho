@@ -1,0 +1,32 @@
+{
+  "name": "ফটিকছড়ি প্রবাহ অ্যাডমিন",
+  "short_name": "অ্যাডমিন",
+  "description": "দৈনিক ফটিকছড়ি প্রবাহ সংবাদ পোর্টালের মোবাইল অ্যাডমিন অ্যাপ",
+  "start_url": "/admin",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "theme_color": "#e60000",
+  "background_color": "#e60000",
+  "lang": "bn",
+  "icons": [
+    {
+      "src": "/pwa-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
