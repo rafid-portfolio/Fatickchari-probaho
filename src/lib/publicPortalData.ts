@@ -23,7 +23,9 @@ export interface PublicArticle {
   category: string;
   image_url: string | null;
   status: "published" | "draft";
+  published_at?: string | null;
   created_at: string;
+  updated_at?: string | null;
 }
 
 export interface PublicAd {
@@ -49,6 +51,9 @@ export interface PublicSettings {
   phone: string;
   whatsapp: string;
   facebook: string;
+  ga_measurement_id: string;
+  ga_property_id: string;
+  site_url: string;
 }
 
 export interface PublicPortalSnapshot {
@@ -57,6 +62,21 @@ export interface PublicPortalSnapshot {
   ads: Partial<Record<PublicAdSlot, PublicAd>>;
   settings: PublicSettings;
   fromSupabase: boolean;
+  dbError: boolean;
+  errorMessage: string | null;
+}
+
+export type ArticleLookupStatus =
+  | "found"
+  | "not_found"
+  | "invalid_id"
+  | "db_error"
+  | "not_configured";
+
+export interface ArticleLookupResult {
+  status: ArticleLookupStatus;
+  article: PublicArticle | null;
+  errorMessage: string | null;
 }
 
 const BANGLA_DIGITS = ["০", "১", "২", "৩", "৪", "৫", "৬", "৭", "৮", "৯"];
@@ -191,6 +211,120 @@ export function isValidUuid(value?: string | null): boolean {
   );
 }
 
+export function safeDecodeUriSegment(raw: string): string {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
+export function extractArticleIdFromInput(raw?: string | null): string | null {
+  const input = String(raw || "").trim();
+  if (!input) return null;
+
+  const withoutQueryOrHash = input.split(/[?#]/)[0];
+  const decoded = safeDecodeUriSegment(withoutQueryOrHash)
+    .replace(/\.html?$/i, "")
+    .replace(/\/+$/, "")
+    .trim();
+
+  if (!decoded) return null;
+
+  const uuidMatch = decoded.match(
+    /[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/i
+  );
+  if (uuidMatch) {
+    return uuidMatch[0].toLowerCase();
+  }
+
+  const segments = decoded.split("/").filter(Boolean);
+  return segments.length > 0 ? segments[segments.length - 1] : null;
+}
+
+export const DEFAULT_PRODUCTION_SITE_URL = "https://probaho-news.vercel.app";
+
+function isNonProductionPreviewHost(hostname: string): boolean {
+  const lower = hostname.toLowerCase();
+  return (
+    lower === "localhost" ||
+    lower === "127.0.0.1" ||
+    lower === "0.0.0.0" ||
+    lower.endsWith(".local") ||
+    lower.includes("aistudio") ||
+    lower.includes("googleusercontent") ||
+    lower.includes("webcontainer") ||
+    lower.endsWith(".run.app")
+  );
+}
+
+function normalizeCandidateOrigin(raw?: string | null): string | null {
+  const val = String(raw || "").trim();
+  if (!val) return null;
+  const withProto = /^https?:\/\//i.test(val) ? val : `https://${val}`;
+  try {
+    const parsed = new URL(withProto);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
+    if (isNonProductionPreviewHost(parsed.hostname)) return null;
+    return parsed.origin.replace(/\/+$/, "");
+  } catch {
+    return null;
+  }
+}
+
+function readEnvSiteUrl(): string | null {
+  try {
+    if (typeof import.meta !== "undefined") {
+      const meta = import.meta as unknown as { env?: Record<string, string | undefined> };
+      const viteUrl = normalizeCandidateOrigin(meta.env?.VITE_SITE_URL);
+      if (viteUrl) return viteUrl;
+    }
+  } catch {
+    // Ignore in Next.js runtime
+  }
+  try {
+    if (typeof process !== "undefined" && process.env?.NEXT_PUBLIC_SITE_URL) {
+      const nextUrl = normalizeCandidateOrigin(process.env.NEXT_PUBLIC_SITE_URL);
+      if (nextUrl) return nextUrl;
+    }
+  } catch {
+    // Ignore in browser
+  }
+  return null;
+}
+
+export function getCanonicalSiteUrl(siteUrlOverride?: string | null): string {
+  const fromOverride = normalizeCandidateOrigin(siteUrlOverride);
+  if (fromOverride) return fromOverride;
+
+  const fromEnv = readEnvSiteUrl();
+  if (fromEnv) return fromEnv;
+
+  if (typeof window !== "undefined") {
+    const fromBrowser = normalizeCandidateOrigin(window.location.origin);
+    if (fromBrowser) return fromBrowser;
+  }
+
+  return DEFAULT_PRODUCTION_SITE_URL;
+}
+
+export function getArticlePermalinkPath(id: string): string {
+  const cleanId = extractArticleIdFromInput(id) || id.trim();
+  return `/news/${encodeURIComponent(cleanId)}`;
+}
+
+export function getArticleCanonicalUrl(
+  id: string,
+  siteUrlOverride?: string | null
+): string {
+  const origin = getCanonicalSiteUrl(siteUrlOverride);
+  return `${origin}${getArticlePermalinkPath(id)}`;
+}
+
+export function serializeJsonLd(data: unknown): string {
+  return JSON.stringify(data).replace(/</g, "\\u003c");
+}
+
 export function getSafeLink(raw?: string | null): string {
   const val = (raw || "").trim();
   if (!val) return "";
@@ -232,6 +366,21 @@ export function resolveMediaUrl(raw?: string | null): string | null {
     if (data?.publicUrl) return data.publicUrl;
   }
   return val;
+}
+
+export function toAbsolutePublicUrl(
+  raw?: string | null,
+  siteUrlOverride?: string | null
+): string | null {
+  const resolved = resolveMediaUrl(raw);
+  if (!resolved) return null;
+  if (resolved.startsWith("https://") || resolved.startsWith("http://")) {
+    return resolved;
+  }
+  if (resolved.startsWith("/")) {
+    return `${getCanonicalSiteUrl(siteUrlOverride)}${resolved}`;
+  }
+  return null;
 }
 
 export function parseCategoriesList(raw?: string | null): string[] {
@@ -282,6 +431,9 @@ export const DEFAULT_SETTINGS: PublicSettings = {
   phone: "",
   whatsapp: "",
   facebook: "",
+  ga_measurement_id: "",
+  ga_property_id: "",
+  site_url: "",
 };
 
 function normalizeAdRow(row: Record<string, unknown>): PublicAd | null {
@@ -333,10 +485,13 @@ function normalizeSettingsRows(rows: Record<string, unknown>[]): PublicSettings 
       phone,
       whatsapp: String(map.whatsapp ?? "").trim() || phone,
       facebook: String(map.facebook ?? "").trim(),
+      ga_measurement_id: String(map.ga_measurement_id ?? "").trim().toUpperCase(),
+      ga_property_id: String(map.ga_property_id ?? "").trim(),
+      site_url: String(map.site_url ?? "").trim(),
     };
   }
 
-  // Support single-row schema: settings(id, ticker, trending, categories, about, editor, address, email, phone, whatsapp, facebook)
+  // Support single-row schema: settings(id, ticker, trending, categories, about, editor, address, email, phone, whatsapp, facebook, ga_measurement_id, ga_property_id, site_url)
   const row = rows[0];
   const resolvedPhone = String(row.phone ?? "").trim();
   return {
@@ -350,6 +505,9 @@ function normalizeSettingsRows(rows: Record<string, unknown>[]): PublicSettings 
     phone: resolvedPhone,
     whatsapp: String(row.whatsapp ?? "").trim() || resolvedPhone,
     facebook: String(row.facebook ?? "").trim(),
+    ga_measurement_id: String(row.ga_measurement_id ?? "").trim().toUpperCase(),
+    ga_property_id: String(row.ga_property_id ?? "").trim(),
+    site_url: String(row.site_url ?? "").trim(),
   };
 }
 
@@ -361,18 +519,19 @@ export async function loadPublicPortalSnapshot(): Promise<PublicPortalSnapshot> 
       ads: {},
       settings: DEFAULT_SETTINGS,
       fromSupabase: false,
+      dbError: true,
+      errorMessage: "Supabase সংযোগ কনফিগার করা হয়নি।",
     };
   }
 
   try {
-    // Deliberately omit `views` column in main list query so it works before views column exists
     const [articlesRes, adsRes, settingsRes] = await Promise.all([
       supabase
         .from("articles")
-        .select("id,title,body,category,image_url,status,created_at")
+        .select("id,title,body,category,image_url,status,published_at,created_at,updated_at")
         .eq("status", "published")
         .order("created_at", { ascending: false })
-        .limit(100),
+        .limit(120),
       supabase.from("ads").select("*"),
       supabase.from("settings").select("*"),
     ]);
@@ -390,7 +549,7 @@ export async function loadPublicPortalSnapshot(): Promise<PublicPortalSnapshot> 
     if (articles.length > 0) {
       const popRes = await supabase
         .from("articles")
-        .select("id,title,body,category,image_url,status,created_at,views")
+        .select("id,title,body,category,image_url,status,published_at,created_at,updated_at,views")
         .eq("status", "published")
         .order("views", { ascending: false })
         .limit(10);
@@ -424,40 +583,150 @@ export async function loadPublicPortalSnapshot(): Promise<PublicPortalSnapshot> 
       ads,
       settings,
       fromSupabase: !articlesRes.error,
+      dbError: Boolean(articlesRes.error),
+      errorMessage: articlesRes.error ? articlesRes.error.message : null,
     };
-  } catch {
+  } catch (err) {
     return {
       articles: [],
       popularArticles: [],
       ads: {},
       settings: DEFAULT_SETTINGS,
       fromSupabase: false,
+      dbError: true,
+      errorMessage: err instanceof Error ? err.message : "Database connection failed",
     };
   }
 }
 
-export async function loadSinglePublicArticle(id: string): Promise<PublicArticle | null> {
-  if (!supabase || !id) {
-    return null;
+export async function loadSinglePublicArticleDetailed(
+  id: string
+): Promise<ArticleLookupResult> {
+  const cleanId = extractArticleIdFromInput(id);
+  if (!cleanId || !isValidUuid(cleanId)) {
+    return {
+      status: "invalid_id",
+      article: null,
+      errorMessage: null,
+    };
+  }
+
+  if (!supabase) {
+    return {
+      status: "not_configured",
+      article: null,
+      errorMessage: "Supabase সংযোগ কনফিগার করা হয়নি।",
+    };
   }
 
   try {
     const { data, error } = await supabase
       .from("articles")
-      .select("id,title,body,category,image_url,status,created_at")
-      .eq("id", id)
+      .select("id,title,body,category,image_url,status,published_at,created_at,updated_at")
+      .eq("id", cleanId)
       .eq("status", "published")
       .maybeSingle();
 
-    if (!error && data) {
-      const row = data as PublicArticle;
+    if (error) {
       return {
-        ...row,
-        image_url: resolveMediaUrl(row.image_url),
+        status: "db_error",
+        article: null,
+        errorMessage: error.message,
       };
     }
-    return null;
+
+    if (!data) {
+      return {
+        status: "not_found",
+        article: null,
+        errorMessage: null,
+      };
+    }
+
+    const row = data as PublicArticle;
+    return {
+      status: "found",
+      article: {
+        ...row,
+        image_url: resolveMediaUrl(row.image_url),
+      },
+      errorMessage: null,
+    };
+  } catch (err) {
+    return {
+      status: "db_error",
+      article: null,
+      errorMessage: err instanceof Error ? err.message : "Database request failed",
+    };
+  }
+}
+
+export async function loadSinglePublicArticle(id: string): Promise<PublicArticle | null> {
+  const res = await loadSinglePublicArticleDetailed(id);
+  return res.article;
+}
+
+const recentTrackedViews = new Map<string, number>();
+
+function checkAndMarkDailyStorage(key: string): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    if (window.localStorage.getItem(key)) {
+      return false;
+    }
+    window.localStorage.setItem(key, "1");
+    return true;
   } catch {
-    return null;
+    return true;
+  }
+}
+
+export async function trackArticleReadAnalytics(articleId: string): Promise<void> {
+  if (!supabase || !isValidUuid(articleId)) return;
+
+  const now = Date.now();
+  const prevTs = recentTrackedViews.get(`article:${articleId}`) || 0;
+  if (now - prevTs < 3000) return;
+  recentTrackedViews.set(`article:${articleId}`, now);
+
+  const today = getDhakaTodayIso();
+  const isUniqueArticle = checkAndMarkDailyStorage(`fp_read_${today}_${articleId}`);
+  const isUniqueSite = checkAndMarkDailyStorage(`fp_visitor_${today}`);
+
+  try {
+    const { error } = await supabase.rpc("record_article_read", {
+      aid: articleId,
+      is_unique_article: isUniqueArticle,
+      is_unique_site: isUniqueSite,
+    });
+    if (error) {
+      await Promise.resolve(supabase.rpc("inc_views", { aid: articleId })).catch(
+        () => undefined
+      );
+    }
+  } catch {
+    await Promise.resolve(supabase.rpc("inc_views", { aid: articleId })).catch(
+      () => undefined
+    );
+  }
+}
+
+export async function trackSiteVisitAnalytics(pageKey: string): Promise<void> {
+  if (!supabase) return;
+
+  const now = Date.now();
+  const prevTs = recentTrackedViews.get(`page:${pageKey}`) || 0;
+  if (now - prevTs < 3000) return;
+  recentTrackedViews.set(`page:${pageKey}`, now);
+
+  const today = getDhakaTodayIso();
+  const isUniqueSite = checkAndMarkDailyStorage(`fp_visitor_${today}`);
+
+  try {
+    await supabase.rpc("record_site_visit", {
+      is_unique_site: isUniqueSite,
+    });
+  } catch {
+    // Gracefully ignore if SQL migration not yet run
   }
 }

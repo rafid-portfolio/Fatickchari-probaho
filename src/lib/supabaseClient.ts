@@ -7,9 +7,18 @@ export interface AdminArticle {
   category: string;
   image_url: string | null;
   status: "draft" | "published";
+  views?: number | null;
+  readers?: number | null;
   published_at: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface AdminDailyStat {
+  day: string;
+  views: number;
+  readers: number;
+  updated_at?: string;
 }
 
 export type AdminAdSlot = "top" | "mid" | "mid2" | "article" | "side" | "side2";
@@ -39,6 +48,9 @@ export interface AdminSettings {
   phone: string;
   whatsapp?: string;
   facebook: string;
+  ga_measurement_id?: string | null;
+  ga_property_id?: string | null;
+  site_url?: string | null;
   updated_at?: string;
 }
 

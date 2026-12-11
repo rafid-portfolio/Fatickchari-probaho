@@ -53,7 +53,7 @@ export async function buildWebsiteZipBuffer(_db?: PortalDatabase): Promise<Buffe
           dev: "next dev --port 3000",
           build: "next build",
           start: "next start --port 3000",
-          lint: "next lint",
+          lint: "tsc --noEmit",
         },
         dependencies: {
           "@supabase/supabase-js": "^2.120.0",
@@ -77,6 +77,19 @@ export async function buildWebsiteZipBuffer(_db?: PortalDatabase): Promise<Buffe
     `${rootFolder}/next.config.ts`,
     `import type { NextConfig } from "next";
 
+const cspHeader = [
+  "default-src 'self'",
+  "script-src 'self' 'unsafe-inline' https://www.googletagmanager.com https://www.google-analytics.com",
+  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+  "font-src 'self' https://fonts.gstatic.com data:",
+  "img-src 'self' https: data: blob:",
+  "connect-src 'self' https://*.supabase.co wss://*.supabase.co https://www.google-analytics.com https://region1.google-analytics.com https://www.googletagmanager.com",
+  "frame-ancestors 'self'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "object-src 'none'",
+].join("; ");
+
 const nextConfig: NextConfig = {
   poweredByHeader: false,
   productionBrowserSourceMaps: false,
@@ -92,8 +105,16 @@ const nextConfig: NextConfig = {
           { key: "X-Content-Type-Options", value: "nosniff" },
           { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
           {
+            key: "Permissions-Policy",
+            value: "camera=(), microphone=(), geolocation=()",
+          },
+          {
             key: "Strict-Transport-Security",
             value: "max-age=63072000; includeSubDomains; preload",
+          },
+          {
+            key: "Content-Security-Policy",
+            value: cspHeader,
           },
         ],
       },
@@ -140,6 +161,9 @@ export default nextConfig;
     `${rootFolder}/.env.example`,
     `NEXT_PUBLIC_SUPABASE_URL=https://your-project-id.supabase.co
 NEXT_PUBLIC_SUPABASE_ANON_KEY=your-supabase-anon-key
+NEXT_PUBLIC_SITE_URL=https://probaho-news.vercel.app
+NEXT_PUBLIC_GA_MEASUREMENT_ID=
+REVALIDATE_SECRET=
 `
   );
 
@@ -168,7 +192,7 @@ ${portalCss}
 `
   );
 
-  // Supabase client for Next.js (NEXT_PUBLIC_*)
+  // Supabase client for Next.js (NEXT_PUBLIC_*) with no-store fetch on server to avoid stale cache 404s
   zip.file(
     `${rootFolder}/src/lib/supabaseClient.ts`,
     `import { createClient, SupabaseClient } from "@supabase/supabase-js";
@@ -178,26 +202,41 @@ const supabaseAnonKey = (process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "").trim()
 
 export const isSupabaseConfigured = Boolean(supabaseUrl && supabaseAnonKey);
 
+const serverNoStoreFetch: typeof fetch = (input, init) => {
+  if (typeof window === "undefined") {
+    return fetch(input, { ...init, cache: "no-store" });
+  }
+  return fetch(input, init);
+};
+
 export const supabase: SupabaseClient | null = isSupabaseConfigured
   ? createClient(supabaseUrl, supabaseAnonKey, {
       auth: {
         persistSession: false,
+      },
+      global: {
+        fetch: serverNoStoreFetch,
       },
     })
   : null;
 `
   );
 
-  const dataModule = readProjectFile("src/lib/publicPortalData.ts");
+  let dataModule = readProjectFile("src/lib/publicPortalData.ts");
   if (dataModule) {
+    dataModule = dataModule.replace(
+      /try\s*\{\s*if\s*\(typeof import\.meta !== "undefined"\)[\s\S]*?\}\s*catch\s*\{[\s\S]*?\}/g,
+      ""
+    );
     zip.file(`${rootFolder}/src/lib/publicPortalData.ts`, dataModule);
   }
 
-  // Next.js Root Layout with next/font/google & favicon
+  // Next.js Root Layout with next/font/google, canonical metadataBase, and Organization/WebSite JSON-LD
   zip.file(
     `${rootFolder}/src/app/layout.tsx`,
-    `import type { Metadata } from "next";
+    `import type { Metadata, Viewport } from "next";
 import { Hind_Siliguri, Noto_Sans_Bengali } from "next/font/google";
+import { getCanonicalSiteUrl, serializeJsonLd } from "../lib/publicPortalData";
 import "./globals.css";
 
 const hindSiliguri = Hind_Siliguri({
@@ -212,10 +251,26 @@ const notoSans = Noto_Sans_Bengali({
   variable: "--font-body",
 });
 
+const siteUrl = getCanonicalSiteUrl();
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+  themeColor: "#e60000",
+};
+
 export const metadata: Metadata = {
-  title: "দৈনিক ফটিকছড়ি প্রবাহ — Dainik Fatickchari Probaho",
+  metadataBase: new URL(siteUrl),
+  title: {
+    default: "দৈনিক ফটিকছড়ি প্রবাহ — Dainik Fatickchari Probaho",
+    template: "%s — দৈনিক ফটিকছড়ি প্রবাহ",
+  },
   description:
     "দৈনিক ফটিকছড়ি প্রবাহ — ফটিকছড়ি, চট্টগ্রাম ও বাংলাদেশের সত্যনিষ্ঠ বাংলা অনলাইন সংবাদপত্র।",
+  alternates: {
+    canonical: "/",
+  },
   icons: {
     icon: "/favicon.jpg",
     apple: "/apple-touch-icon.png",
@@ -225,6 +280,17 @@ export const metadata: Metadata = {
     description:
       "দৈনিক ফটিকছড়ি প্রবাহ — ফটিকছড়ি, চট্টগ্রাম ও বাংলাদেশের সত্যনিষ্ঠ বাংলা অনলাইন সংবাদপত্র।",
     type: "website",
+    locale: "bn_BD",
+    siteName: "দৈনিক ফটিকছড়ি প্রবাহ",
+    url: siteUrl,
+    images: [{ url: \`\${siteUrl}/logo.png\`, alt: "দৈনিক ফটিকছড়ি প্রবাহ" }],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "দৈনিক ফটিকছড়ি প্রবাহ — Dainik Fatickchari Probaho",
+    description:
+      "দৈনিক ফটিকছড়ি প্রবাহ — ফটিকছড়ি, চট্টগ্রাম ও বাংলাদেশের সত্যনিষ্ঠ বাংলা অনলাইন সংবাদপত্র।",
+    images: [\`\${siteUrl}/logo.png\`],
   },
 };
 
@@ -233,9 +299,161 @@ export default function RootLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  const organizationJsonLd = {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "NewsMediaOrganization",
+        "@id": \`\${siteUrl}/#organization\`,
+        name: "দৈনিক ফটিকছড়ি প্রবাহ",
+        alternateName: "Dainik Fatickchari Probaho",
+        url: siteUrl,
+        logo: {
+          "@type": "ImageObject",
+          url: \`\${siteUrl}/logo.png\`,
+        },
+      },
+      {
+        "@type": "WebSite",
+        "@id": \`\${siteUrl}/#website\`,
+        url: siteUrl,
+        name: "দৈনিক ফটিকছড়ি প্রবাহ",
+        inLanguage: "bn",
+        publisher: { "@id": \`\${siteUrl}/#organization\` },
+        potentialAction: {
+          "@type": "SearchAction",
+          target: \`\${siteUrl}/?q={search_term_string}\`,
+          "query-input": "required name=search_term_string",
+        },
+      },
+    ],
+  };
+
   return (
     <html lang="bn" className={\`\${hindSiliguri.variable} \${notoSans.variable}\`}>
-      <body>{children}</body>
+      <body>
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{ __html: serializeJsonLd(organizationJsonLd) }}
+        />
+        {children}
+      </body>
+    </html>
+  );
+}
+`
+  );
+
+  // Error, Global Error, and Not-Found UI boundaries (prevent white screens without streaming soft-404s)
+  zip.file(
+    `${rootFolder}/src/app/not-found.tsx`,
+    `import Link from "next/link";
+
+export default function RootNotFound() {
+  return (
+    <div className="fp-portal">
+      <header className="fp-header">
+        <div className="fp-wrap fp-header-inner">
+          <div />
+          <div className="fp-header-center">
+            <Link href="/" className="fp-logo-link" aria-label="দৈনিক ফটিকছড়ি প্রবাহ">
+              <img src="/logo.png" alt="দৈনিক ফটিকছড়ি প্রবাহ" className="fp-logo-img" />
+            </Link>
+          </div>
+          <div />
+        </div>
+      </header>
+      <main className="fp-wrap fp-main">
+        <div className="fp-empty-state">
+          <p className="fp-empty-title">সংবাদ বা পাতাটি খুঁজে পাওয়া যায়নি।</p>
+          <div className="fp-empty-actions">
+            <Link href="/" className="fp-empty-back-btn">
+              ← প্রচ্ছদে ফিরে যান
+            </Link>
+          </div>
+        </div>
+      </main>
+    </div>
+  );
+}
+`
+  );
+
+  zip.file(
+    `${rootFolder}/src/app/error.tsx`,
+    `"use client";
+
+export default function RootError({
+  reset,
+}: {
+  error: Error & { digest?: string };
+  reset: () => void;
+}) {
+  return (
+    <div className="fp-portal">
+      <header className="fp-header">
+        <div className="fp-wrap fp-header-inner">
+          <div />
+          <div className="fp-header-center">
+            <a href="/" className="fp-logo-link" aria-label="দৈনিক ফটিকছড়ি প্রবাহ">
+              <img src="/logo.png" alt="দৈনিক ফটিকছড়ি প্রবাহ" className="fp-logo-img" />
+            </a>
+          </div>
+          <div />
+        </div>
+      </header>
+      <main className="fp-wrap fp-main">
+        <div className="fp-empty-state">
+          <p className="fp-empty-title">
+            সংবাদ লোড করতে সাময়িক সমস্যা হয়েছে। অনুগ্রহ করে পুনরায় চেষ্টা করুন।
+          </p>
+          <div className="fp-empty-actions">
+            <button type="button" onClick={() => reset()} className="fp-empty-back-btn">
+              পুনরায় চেষ্টা করুন
+            </button>
+            <a href="/" className="fp-empty-back-btn fp-empty-back-btn--outline">
+              প্রচ্ছদে ফিরে যান
+            </a>
+          </div>
+        </div>
+      </main>
+    </div>
+  );
+}
+`
+  );
+
+  zip.file(
+    `${rootFolder}/src/app/global-error.tsx`,
+    `"use client";
+
+export default function GlobalError({
+  reset,
+}: {
+  error: Error & { digest?: string };
+  reset: () => void;
+}) {
+  return (
+    <html lang="bn">
+      <body>
+        <div className="fp-portal">
+          <main className="fp-wrap fp-main">
+            <div className="fp-empty-state">
+              <p className="fp-empty-title">
+                ওয়েবসাইট লোড করতে সাময়িক সমস্যা হয়েছে।
+              </p>
+              <div className="fp-empty-actions">
+                <button type="button" onClick={() => reset()} className="fp-empty-back-btn">
+                  পুনরায় চেষ্টা করুন
+                </button>
+                <a href="/" className="fp-empty-back-btn fp-empty-back-btn--outline">
+                  প্রচ্ছদে ফিরে যান
+                </a>
+              </div>
+            </div>
+          </main>
+        </div>
+      </body>
     </html>
   );
 }
@@ -248,16 +466,67 @@ export default function RootLayout({
     `"use client";
 
 import { useEffect } from "react";
-import { isValidUuid } from "../../lib/publicPortalData";
-import { supabase } from "../../lib/supabaseClient";
+import { trackArticleReadAnalytics } from "../../lib/publicPortalData";
 
 export function ViewCounter({ articleId }: { articleId: string }) {
   useEffect(() => {
-    if (!supabase || !isValidUuid(articleId)) return;
-    Promise.resolve(supabase.rpc("inc_views", { aid: articleId })).catch(() => undefined);
+    trackArticleReadAnalytics(articleId);
   }, [articleId]);
 
   return null;
+}
+`
+  );
+
+  zip.file(
+    `${rootFolder}/src/components/public-portal/NextRetryReloadButton.tsx`,
+    `"use client";
+
+import { useRouter } from "next/navigation";
+
+export function NextRetryReloadButton() {
+  const router = useRouter();
+  return (
+    <button
+      type="button"
+      onClick={() => router.refresh()}
+      className="fp-empty-back-btn"
+    >
+      পুনরায় চেষ্টা করুন
+    </button>
+  );
+}
+`
+  );
+
+  zip.file(
+    `${rootFolder}/src/components/public-portal/NextAnalyticsBridge.tsx`,
+    `"use client";
+
+import { usePathname, useSearchParams } from "next/navigation";
+import { GoogleAnalyticsTracker } from "./GoogleAnalyticsTracker";
+
+export function NextAnalyticsBridge({
+  measurementId,
+  article,
+}: {
+  measurementId?: string;
+  article?: { id: string; title: string; category: string } | null;
+}) {
+  const pathname = usePathname() || "/";
+  const searchParams = useSearchParams();
+  const qs = searchParams?.toString() || "";
+  const fullPath = qs ? \`\${pathname}?\${qs}\` : pathname;
+  const title = typeof document !== "undefined" ? document.title : "দৈনিক ফটিকছড়ি প্রবাহ";
+
+  return (
+    <GoogleAnalyticsTracker
+      measurementId={measurementId}
+      pagePath={fullPath}
+      pageTitle={title}
+      article={article}
+    />
+  );
 }
 `
   );
@@ -270,10 +539,17 @@ export function ViewCounter({ articleId }: { articleId: string }) {
     "src/components/public-portal/EPaperPageView.tsx",
     "src/components/public-portal/PortalClientGuards.tsx",
     "src/components/public-portal/ArticleShareBar.tsx",
+    "src/components/public-portal/GoogleAnalyticsTracker.tsx",
   ];
   for (const rel of portalClientFiles) {
-    const content = readProjectFile(rel);
+    let content = readProjectFile(rel);
     if (content) {
+      if (rel.endsWith("GoogleAnalyticsTracker.tsx")) {
+        content = content.replace(
+          /try\s*\{\s*if\s*\(typeof import\.meta !== "undefined"\)[\s\S]*?\}\s*catch\s*\{[\s\S]*?\}/g,
+          ""
+        );
+      }
       zip.file(`${rootFolder}/${rel}`, `"use client";\n\n${content}`);
     }
   }
@@ -311,7 +587,7 @@ export function NextEPaperClientBridge({
   // Next.js PortalShell (Server-compatible links with native <a> navigation)
   zip.file(
     `${rootFolder}/src/components/public-portal/PortalShell.tsx`,
-    `import React from "react";
+    `import React, { Suspense } from "react";
 import {
   buildWhatsAppHref,
   formatBanglaBongabdoDate,
@@ -320,12 +596,14 @@ import {
   parseCategoriesList,
   PublicSettings,
 } from "../../lib/publicPortalData";
+import { NextAnalyticsBridge } from "./NextAnalyticsBridge";
 import { PortalClientGuards } from "./PortalClientGuards";
 
 interface PortalShellProps {
   settings: PublicSettings;
   activeNav: string;
   initialQuery?: string;
+  analyticsArticle?: { id: string; title: string; category: string } | null;
   children: React.ReactNode;
 }
 
@@ -333,6 +611,7 @@ export function PortalShell({
   settings,
   activeNav,
   initialQuery = "",
+  analyticsArticle = null,
   children,
 }: PortalShellProps) {
   const todayLabel = formatDhakaDisplayDate();
@@ -526,11 +805,31 @@ export function PortalShell({
               <a href="/epaper">ই-পেপার</a>
             </div>
 
-            <span className="fp-footer-copy">স্বত্ব © ২০২৬ দৈনিক ফটিকছড়ি প্রবাহ</span>
+            <div className="fp-footer-legal">
+              <span className="fp-footer-copy">স্বত্ব © ২০২৬ দৈনিক ফটিকছড়ি প্রবাহ</span>
+              <span className="fp-footer-sep" aria-hidden="true">·</span>
+              <span className="fp-footer-credit-dev">
+                Developed By{" "}
+                <a
+                  href="https://rafid-ayman.web.app"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="fp-footer-dev-link"
+                >
+                  S M Rafid Ayman
+                </a>
+              </span>
+            </div>
           </div>
         </div>
       </footer>
 
+      <Suspense fallback={null}>
+        <NextAnalyticsBridge
+          measurementId={settings.ga_measurement_id}
+          article={analyticsArticle}
+        />
+      </Suspense>
       <PortalClientGuards />
     </div>
   );
@@ -538,7 +837,7 @@ export function PortalShell({
 `
   );
 
-  // Server-rendered Next.js pages (revalidate = 60)
+  // Server-rendered Next.js pages (force-dynamic so newly published stories are live immediately without redeploying)
   zip.file(
     `${rootFolder}/src/components/public-portal/NextHomeClientBridge.tsx`,
     `"use client";
@@ -563,6 +862,7 @@ export function NextHomeClientBridge({
       categoryFilter={categoryFilter}
       searchQuery={searchQuery}
       onNavigate={(href) => router.push(href)}
+      onRetry={() => router.refresh()}
     />
   );
 }
@@ -579,18 +879,54 @@ export function NextHomeClientBridge({
 
   zip.file(
     `${rootFolder}/src/app/page.tsx`,
-    `import { loadPublicPortalSnapshot } from "../lib/publicPortalData";
+    `import type { Metadata } from "next";
+import { redirect } from "next/navigation";
+import {
+  extractArticleIdFromInput,
+  getArticlePermalinkPath,
+  isValidUuid,
+  loadPublicPortalSnapshot,
+} from "../lib/publicPortalData";
 import { PortalShell } from "../components/public-portal/PortalShell";
 import { NextHomeClientBridge } from "../components/public-portal/NextHomeClientBridge";
 
-export const revalidate = 60;
+export const dynamic = "force-dynamic";
+
+export async function generateMetadata({
+  searchParams,
+}: {
+  searchParams: Promise<{ c?: string; q?: string }>;
+}): Promise<Metadata> {
+  const sp = await searchParams;
+  const cat = (sp.c || "").trim();
+  const q = (sp.q || "").trim();
+  if (cat) {
+    return {
+      title: cat,
+      alternates: { canonical: \`/?c=\${encodeURIComponent(cat)}\` },
+    };
+  }
+  if (q) {
+    return {
+      title: \`খোঁজার ফলাফল: \${q}\`,
+      robots: { index: false, follow: true },
+    };
+  }
+  return { alternates: { canonical: "/" } };
+}
 
 export default async function HomePage({
   searchParams,
 }: {
-  searchParams: Promise<{ c?: string; q?: string }>;
+  searchParams: Promise<{ c?: string; q?: string; id?: string; p?: string; news?: string }>;
 }) {
   const sp = await searchParams;
+  const legacyIdRaw = sp.id || sp.p || sp.news;
+  const legacyClean = legacyIdRaw ? extractArticleIdFromInput(legacyIdRaw) : null;
+  if (legacyClean && isValidUuid(legacyClean)) {
+    redirect(getArticlePermalinkPath(legacyClean));
+  }
+
   const categoryFilter = (sp.c || "").trim();
   const searchQuery = (sp.q || "").trim();
   const snapshot = await loadPublicPortalSnapshot();
@@ -614,24 +950,137 @@ export default async function HomePage({
   );
 
   zip.file(
+    `${rootFolder}/src/app/news/page.tsx`,
+    `import { redirect } from "next/navigation";
+import {
+  extractArticleIdFromInput,
+  getArticlePermalinkPath,
+  isValidUuid,
+} from "../../lib/publicPortalData";
+
+export const dynamic = "force-dynamic";
+
+export default async function NewsIndexRedirect({
+  searchParams,
+}: {
+  searchParams: Promise<{ id?: string; p?: string; news?: string }>;
+}) {
+  const sp = await searchParams;
+  const raw = sp.id || sp.p || sp.news;
+  const clean = raw ? extractArticleIdFromInput(raw) : null;
+  if (clean && isValidUuid(clean)) {
+    redirect(getArticlePermalinkPath(clean));
+  }
+  redirect("/");
+}
+`
+  );
+
+  zip.file(
+    `${rootFolder}/src/app/news/[id]/not-found.tsx`,
+    `import Link from "next/link";
+
+export default function ArticleNotFound() {
+  return (
+    <div className="fp-portal">
+      <header className="fp-header">
+        <div className="fp-wrap fp-header-inner">
+          <div />
+          <div className="fp-header-center">
+            <Link href="/" className="fp-logo-link" aria-label="দৈনিক ফটিকছড়ি প্রবাহ">
+              <img src="/logo.png" alt="দৈনিক ফটিকছড়ি প্রবাহ" className="fp-logo-img" />
+            </Link>
+          </div>
+          <div />
+        </div>
+      </header>
+      <main className="fp-wrap fp-main">
+        <div className="fp-empty-state">
+          <p className="fp-empty-title">সংবাদটি খুঁজে পাওয়া যায়নি বা অপসারিত হয়েছে।</p>
+          <div className="fp-empty-actions">
+            <Link href="/" className="fp-empty-back-btn">
+              ← প্রচ্ছদে ফিরে যান
+            </Link>
+          </div>
+        </div>
+      </main>
+    </div>
+  );
+}
+`
+  );
+
+  zip.file(
+    `${rootFolder}/src/app/news/[id]/error.tsx`,
+    `"use client";
+
+export default function ArticleRouteError({
+  reset,
+}: {
+  error: Error & { digest?: string };
+  reset: () => void;
+}) {
+  return (
+    <div className="fp-portal">
+      <header className="fp-header">
+        <div className="fp-wrap fp-header-inner">
+          <div />
+          <div className="fp-header-center">
+            <a href="/" className="fp-logo-link" aria-label="দৈনিক ফটিকছড়ি প্রবাহ">
+              <img src="/logo.png" alt="দৈনিক ফটিকছড়ি প্রবাহ" className="fp-logo-img" />
+            </a>
+          </div>
+          <div />
+        </div>
+      </header>
+      <main className="fp-wrap fp-main">
+        <div className="fp-empty-state">
+          <p className="fp-empty-title">
+            সংবাদটি লোড করতে সাময়িক সমস্যা হয়েছে। অনুগ্রহ করে আবার চেষ্টা করুন।
+          </p>
+          <div className="fp-empty-actions">
+            <button type="button" onClick={() => reset()} className="fp-empty-back-btn">
+              পুনরায় চেষ্টা করুন
+            </button>
+            <a href="/" className="fp-empty-back-btn fp-empty-back-btn--outline">
+              প্রচ্ছদে ফিরে যান
+            </a>
+          </div>
+        </div>
+      </main>
+    </div>
+  );
+}
+`
+  );
+
+  zip.file(
     `${rootFolder}/src/app/news/[id]/page.tsx`,
     `import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import {
+  extractArticleIdFromInput,
   formatDhakaDisplayDate,
   formatRelativeBanglaTime,
+  getArticleCanonicalUrl,
+  getArticlePermalinkPath,
+  getCanonicalSiteUrl,
   getDhakaDateKey,
   getExcerpt,
   loadPublicPortalSnapshot,
-  loadSinglePublicArticle,
+  loadSinglePublicArticleDetailed,
+  serializeJsonLd,
+  toAbsolutePublicUrl,
 } from "../../../lib/publicPortalData";
 import { PortalShell } from "../../../components/public-portal/PortalShell";
 import { PortalPhoto } from "../../../components/public-portal/PortalPhoto";
 import { PortalAdSlot } from "../../../components/public-portal/PortalAdSlot";
 import { ViewCounter } from "../../../components/public-portal/ViewCounter";
 import { ArticleShareBar } from "../../../components/public-portal/ArticleShareBar";
+import { NextRetryReloadButton } from "../../../components/public-portal/NextRetryReloadButton";
 
-export const revalidate = 60;
+export const dynamic = "force-dynamic";
+export const dynamicParams = true;
 
 export async function generateMetadata({
   params,
@@ -639,25 +1088,54 @@ export async function generateMetadata({
   params: Promise<{ id: string }>;
 }): Promise<Metadata> {
   const { id } = await params;
-  const article = await loadSinglePublicArticle(decodeURIComponent(id));
+  const cleanId = extractArticleIdFromInput(id) || id;
+  const [{ article, status }, snapshot] = await Promise.all([
+    loadSinglePublicArticleDetailed(cleanId),
+    loadPublicPortalSnapshot(),
+  ]);
+
   if (!article) {
-    return { title: "সংবাদ পাওয়া যায়নি — দৈনিক ফটিকছড়ি প্রবাহ" };
+    return {
+      title:
+        status === "db_error" || status === "not_configured"
+          ? "সংবাদ লোড করা যায়নি"
+          : "সংবাদ পাওয়া যায়নি",
+      robots: { index: false, follow: false },
+    };
   }
+
+  const siteUrl = getCanonicalSiteUrl(snapshot.settings.site_url);
+  const canonicalUrl = getArticleCanonicalUrl(article.id, snapshot.settings.site_url);
   const description = getExcerpt(article.body, 155);
+  const publishedTime = article.published_at || article.created_at;
+  const modifiedTime = article.updated_at || publishedTime;
+  const absImage = toAbsolutePublicUrl(article.image_url, siteUrl) || \`\${siteUrl}/logo.png\`;
+
   return {
-    title: \`\${article.title} — দৈনিক ফটিকছড়ি প্রবাহ\`,
+    title: article.title,
     description,
+    alternates: {
+      canonical: canonicalUrl,
+    },
+    authors: [{ name: "নিজস্ব প্রতিবেদক" }],
     openGraph: {
       title: article.title,
       description,
       type: "article",
-      images: article.image_url ? [{ url: article.image_url }] : undefined,
+      url: canonicalUrl,
+      siteName: "দৈনিক ফটিকছড়ি প্রবাহ",
+      locale: "bn_BD",
+      publishedTime,
+      modifiedTime,
+      section: article.category,
+      authors: ["নিজস্ব প্রতিবেদক"],
+      images: [{ url: absImage, alt: article.title }],
     },
     twitter: {
       card: "summary_large_image",
       title: article.title,
       description,
-      images: article.image_url ? [article.image_url] : undefined,
+      images: [absImage],
     },
   };
 }
@@ -668,15 +1146,42 @@ export default async function NewsDetailPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
-  const decodedId = decodeURIComponent(id);
-  const [article, snapshot] = await Promise.all([
-    loadSinglePublicArticle(decodedId),
+  const cleanId = extractArticleIdFromInput(id) || id;
+  const [lookup, snapshot] = await Promise.all([
+    loadSinglePublicArticleDetailed(cleanId),
     loadPublicPortalSnapshot(),
   ]);
 
+  if (lookup.status === "db_error" || lookup.status === "not_configured") {
+    return (
+      <PortalShell settings={snapshot.settings} activeNav="প্রচ্ছদ">
+        <main className="fp-wrap fp-main">
+          <div className="fp-empty-state">
+            <p className="fp-empty-title">
+              সংযোগ সমস্যার কারণে সংবাদটি লোড করা যায়নি। অনুগ্রহ করে আবার চেষ্টা করুন।
+            </p>
+            <div className="fp-empty-actions">
+              <NextRetryReloadButton />
+              <a href="/" className="fp-empty-back-btn fp-empty-back-btn--outline">
+                প্রচ্ছদে ফিরে যান
+              </a>
+            </div>
+          </div>
+        </main>
+      </PortalShell>
+    );
+  }
+
+  const article = lookup.article;
   if (!article) {
     notFound();
   }
+
+  const siteUrl = getCanonicalSiteUrl(snapshot.settings.site_url);
+  const canonicalUrl = getArticleCanonicalUrl(article.id, snapshot.settings.site_url);
+  const absImage = toAbsolutePublicUrl(article.image_url, siteUrl) || \`\${siteUrl}/logo.png\`;
+  const publishedIso = article.published_at || article.created_at;
+  const modifiedIso = article.updated_at || publishedIso;
 
   const currentIdx = snapshot.articles.findIndex((a) => a.id === article.id);
   const prevArticle =
@@ -702,8 +1207,72 @@ export default async function NewsDetailPage({
     .map((p) => p.trim())
     .filter(Boolean);
 
+  const newsArticleJsonLd = {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "NewsArticle",
+        mainEntityOfPage: {
+          "@type": "WebPage",
+          "@id": canonicalUrl,
+        },
+        headline: article.title,
+        description: getExcerpt(article.body, 155),
+        image: [absImage],
+        datePublished: publishedIso,
+        dateModified: modifiedIso,
+        articleSection: article.category,
+        inLanguage: "bn",
+        author: {
+          "@type": "Person",
+          name: "নিজস্ব প্রতিবেদক",
+        },
+        publisher: {
+          "@type": "NewsMediaOrganization",
+          name: "দৈনিক ফটিকছড়ি প্রবাহ",
+          url: siteUrl,
+          logo: {
+            "@type": "ImageObject",
+            url: \`\${siteUrl}/logo.png\`,
+          },
+        },
+      },
+      {
+        "@type": "BreadcrumbList",
+        itemListElement: [
+          {
+            "@type": "ListItem",
+            position: 1,
+            name: "প্রচ্ছদ",
+            item: siteUrl,
+          },
+          {
+            "@type": "ListItem",
+            position: 2,
+            name: article.category,
+            item: \`\${siteUrl}/?c=\${encodeURIComponent(article.category)}\`,
+          },
+          {
+            "@type": "ListItem",
+            position: 3,
+            name: article.title,
+            item: canonicalUrl,
+          },
+        ],
+      },
+    ],
+  };
+
   return (
-    <PortalShell settings={snapshot.settings} activeNav={article.category}>
+    <PortalShell
+      settings={snapshot.settings}
+      activeNav={article.category}
+      analyticsArticle={{ id: article.id, title: article.title, category: article.category }}
+    >
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: serializeJsonLd(newsArticleJsonLd) }}
+      />
       <ViewCounter articleId={article.id} />
 
       <main className="fp-article-wrap">
@@ -720,8 +1289,8 @@ export default async function NewsDetailPage({
             </a>
           </p>
           <p className="fp-article-meta">
-            {formatDhakaDisplayDate(getDhakaDateKey(article.created_at))} ·{" "}
-            {formatRelativeBanglaTime(article.created_at)}
+            {formatDhakaDisplayDate(getDhakaDateKey(publishedIso))} ·{" "}
+            {formatRelativeBanglaTime(publishedIso)}
           </p>
         </div>
 
@@ -758,7 +1327,11 @@ export default async function NewsDetailPage({
             </a>
           </div>
 
-          <ArticleShareBar title={article.title} articleId={article.id} />
+          <ArticleShareBar
+            title={article.title}
+            articleId={article.id}
+            siteUrl={snapshot.settings.site_url}
+          />
         </div>
 
         <PortalAdSlot ad={snapshot.ads.article} wrapped />
@@ -767,7 +1340,7 @@ export default async function NewsDetailPage({
           <nav className="fp-prev-next" aria-label="পূর্ববর্তী ও পরবর্তী সংবাদ">
             {prevArticle ? (
               <a
-                href={\`/news/\${encodeURIComponent(prevArticle.id)}\`}
+                href={getArticlePermalinkPath(prevArticle.id)}
                 className="fp-prev-next-item"
               >
                 <span className="fp-prev-next-label">‹ পূর্ববর্তী সংবাদ</span>
@@ -779,7 +1352,7 @@ export default async function NewsDetailPage({
 
             {nextArticle ? (
               <a
-                href={\`/news/\${encodeURIComponent(nextArticle.id)}\`}
+                href={getArticlePermalinkPath(nextArticle.id)}
                 className="fp-prev-next-item fp-prev-next-item--right"
               >
                 <span className="fp-prev-next-label">পরবর্তী সংবাদ ›</span>
@@ -801,13 +1374,13 @@ export default async function NewsDetailPage({
               {related.map((item) => (
                 <article key={item.id} className="fp-card">
                   <a
-                    href={\`/news/\${encodeURIComponent(item.id)}\`}
+                    href={getArticlePermalinkPath(item.id)}
                     className="fp-photo-box fp-ratio-16-10"
                   >
                     <PortalPhoto src={item.image_url} alt={item.title} />
                   </a>
                   <h3 className="fp-card-title">
-                    <a href={\`/news/\${encodeURIComponent(item.id)}\`}>{item.title}</a>
+                    <a href={getArticlePermalinkPath(item.id)}>{item.title}</a>
                   </h3>
                   <p className="fp-meta-time">{formatRelativeBanglaTime(item.created_at)}</p>
                 </article>
@@ -823,15 +1396,61 @@ export default async function NewsDetailPage({
   );
 
   zip.file(
+    `${rootFolder}/src/app/news/[id]/[...slug]/page.tsx`,
+    `import NewsDetailPage, { generateMetadata } from "../page";
+
+export const dynamic = "force-dynamic";
+export { generateMetadata };
+
+export default function NewsDetailWithSlugPage({
+  params,
+}: {
+  params: Promise<{ id: string }>;
+}) {
+  return <NewsDetailPage params={params} />;
+}
+`
+  );
+
+  zip.file(
+    `${rootFolder}/src/app/article/[id]/page.tsx`,
+    `import { redirect } from "next/navigation";
+import { extractArticleIdFromInput, getArticlePermalinkPath } from "../../../lib/publicPortalData";
+
+export const dynamic = "force-dynamic";
+
+export default async function LegacyArticleRedirect({
+  params,
+}: {
+  params: Promise<{ id: string }>;
+}) {
+  const { id } = await params;
+  const cleanId = extractArticleIdFromInput(id) || id;
+  redirect(getArticlePermalinkPath(cleanId));
+}
+`
+  );
+
+  zip.file(
     `${rootFolder}/src/app/epaper/page.tsx`,
-    `import {
+    `import type { Metadata } from "next";
+import {
   getDhakaTodayIso,
   loadPublicPortalSnapshot,
 } from "../../lib/publicPortalData";
 import { PortalShell } from "../../components/public-portal/PortalShell";
 import { NextEPaperClientBridge } from "../../components/public-portal/NextEPaperClientBridge";
 
-export const revalidate = 60;
+export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = {
+  title: "ই-পেপার",
+  description:
+    "দৈনিক ফটিকছড়ি প্রবাহ ডিজিটাল ই-পেপার সংস্করণ — ফটিকছড়ি ও চট্টগ্রামের সংবাদ।",
+  alternates: {
+    canonical: "/epaper",
+  },
+};
 
 export default async function EPaperPage({
   searchParams,
@@ -851,6 +1470,216 @@ export default async function EPaperPage({
       />
     </PortalShell>
   );
+}
+`
+  );
+
+  // SEO: robots.ts, dynamic sitemap.ts, Google News XML sitemap, and token-verified revalidate endpoint
+  zip.file(
+    `${rootFolder}/src/app/robots.ts`,
+    `import type { MetadataRoute } from "next";
+import { getCanonicalSiteUrl } from "../lib/publicPortalData";
+
+export default function robots(): MetadataRoute.Robots {
+  const siteUrl = getCanonicalSiteUrl();
+  return {
+    rules: [
+      {
+        userAgent: "*",
+        allow: ["/", "/news/", "/epaper"],
+        disallow: ["/admin", "/api/"],
+      },
+    ],
+    sitemap: [\`\${siteUrl}/sitemap.xml\`, \`\${siteUrl}/news-sitemap.xml\`],
+  };
+}
+`
+  );
+
+  zip.file(
+    `${rootFolder}/src/app/sitemap.ts`,
+    `import type { MetadataRoute } from "next";
+import { getArticleCanonicalUrl, getCanonicalSiteUrl } from "../lib/publicPortalData";
+import { supabase } from "../lib/supabaseClient";
+
+export const dynamic = "force-dynamic";
+
+export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
+  const siteUrl = getCanonicalSiteUrl();
+  const entries: MetadataRoute.Sitemap = [
+    {
+      url: siteUrl,
+      lastModified: new Date(),
+      changeFrequency: "always",
+      priority: 1.0,
+    },
+    {
+      url: \`\${siteUrl}/epaper\`,
+      lastModified: new Date(),
+      changeFrequency: "daily",
+      priority: 0.8,
+    },
+  ];
+
+  if (!supabase) {
+    return entries;
+  }
+
+  try {
+    const { data, error } = await supabase
+      .from("articles")
+      .select("id,updated_at,created_at")
+      .eq("status", "published")
+      .order("created_at", { ascending: false })
+      .limit(1000);
+
+    if (!error && Array.isArray(data)) {
+      for (const row of data) {
+        if (!row.id) continue;
+        entries.push({
+          url: getArticleCanonicalUrl(String(row.id)),
+          lastModified: new Date(row.updated_at || row.created_at || Date.now()),
+          changeFrequency: "weekly",
+          priority: 0.9,
+        });
+      }
+    }
+  } catch {
+    // Return base entries cleanly if DB is temporarily unreachable
+  }
+
+  return entries;
+}
+`
+  );
+
+  zip.file(
+    `${rootFolder}/src/app/news-sitemap.xml/route.ts`,
+    `import { NextResponse } from "next/server";
+import { getArticleCanonicalUrl } from "../../lib/publicPortalData";
+import { supabase } from "../../lib/supabaseClient";
+
+export const dynamic = "force-dynamic";
+
+function escapeXml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&apos;");
+}
+
+export async function GET() {
+  const cutoffIso = new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString();
+  let rows: Array<{ id: string; title: string; published_at?: string | null; created_at: string }> = [];
+
+  if (supabase) {
+    try {
+      const { data, error } = await supabase
+        .from("articles")
+        .select("id,title,published_at,created_at")
+        .eq("status", "published")
+        .gte("created_at", cutoffIso)
+        .order("created_at", { ascending: false })
+        .limit(500);
+      if (!error && Array.isArray(data)) {
+        rows = data;
+      }
+    } catch {
+      rows = [];
+    }
+  }
+
+  const urlsXml = rows
+    .map((item) => {
+      const loc = escapeXml(getArticleCanonicalUrl(item.id));
+      const pubIso = escapeXml(new Date(item.published_at || item.created_at).toISOString());
+      const title = escapeXml(item.title.trim());
+      return [
+        "  <url>",
+        \`    <loc>\${loc}</loc>\`,
+        "    <news:news>",
+        "      <news:publication>",
+        "        <news:name>দৈনিক ফটিকছড়ি প্রবাহ</news:name>",
+        "        <news:language>bn</news:language>",
+        "      </news:publication>",
+        \`      <news:publication_date>\${pubIso}</news:publication_date>\`,
+        \`      <news:title>\${title}</news:title>\`,
+        "    </news:news>",
+        "  </url>",
+      ].join("\\n");
+    })
+    .join("\\n");
+
+  const xml = [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:news="http://www.google.com/schemas/sitemap-news/0.9">',
+    urlsXml,
+    "</urlset>",
+  ].join("\\n");
+
+  return new NextResponse(xml, {
+    status: 200,
+    headers: {
+      "Content-Type": "application/xml; charset=utf-8",
+      "Cache-Control": "public, s-maxage=300, stale-while-revalidate=600",
+    },
+  });
+}
+`
+  );
+
+  zip.file(
+    `${rootFolder}/src/app/api/revalidate/route.ts`,
+    `import crypto from "crypto";
+import { revalidatePath } from "next/cache";
+import { NextRequest, NextResponse } from "next/server";
+import { extractArticleIdFromInput, getArticlePermalinkPath, isValidUuid } from "../../../lib/publicPortalData";
+
+function verifySecret(provided: string, expected: string): boolean {
+  const a = Buffer.from(provided);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+export async function POST(req: NextRequest) {
+  const expected = (process.env.REVALIDATE_SECRET || "").trim();
+  if (!expected) {
+    return NextResponse.json(
+      { ok: false, error: "Revalidation endpoint is not configured." },
+      { status: 503 }
+    );
+  }
+
+  const authHeader = req.headers.get("authorization") || "";
+  const bearer = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+  const headerSecret = (req.headers.get("x-revalidate-secret") || bearer).trim();
+
+  if (!headerSecret || !verifySecret(headerSecret, expected)) {
+    return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
+  }
+
+  let articleId: string | null = null;
+  try {
+    const body = (await req.json()) as { articleId?: string };
+    const clean = body?.articleId ? extractArticleIdFromInput(String(body.articleId)) : null;
+    if (clean && isValidUuid(clean)) {
+      articleId = clean;
+    }
+  } catch {
+    // Allow empty JSON body
+  }
+
+  revalidatePath("/", "layout");
+  revalidatePath("/epaper");
+  revalidatePath("/sitemap.xml");
+  if (articleId) {
+    revalidatePath(getArticlePermalinkPath(articleId));
+  }
+
+  return NextResponse.json({ ok: true, revalidatedAt: new Date().toISOString(), articleId });
 }
 `
   );
@@ -1106,9 +1935,18 @@ export interface AdminArticle {
   category: string;
   image_url: string | null;
   status: "draft" | "published";
+  views?: number | null;
+  readers?: number | null;
   published_at: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface AdminDailyStat {
+  day: string;
+  views: number;
+  readers: number;
+  updated_at?: string;
 }
 
 export type AdminAdSlot = "top" | "mid" | "mid2" | "article" | "side" | "side2";
@@ -1138,6 +1976,9 @@ export interface AdminSettings {
   phone: string;
   whatsapp?: string;
   facebook: string;
+  ga_measurement_id?: string | null;
+  ga_property_id?: string | null;
+  site_url?: string | null;
   updated_at?: string;
 }
 
@@ -1164,6 +2005,7 @@ export const supabase: SupabaseClient | null = isSupabaseConfigured
     "src/components/mobile-admin/usePWAInstall.ts",
     "src/components/mobile-admin/AdminLoginScreen.tsx",
     "src/components/mobile-admin/StoryEditorSheet.tsx",
+    "src/components/mobile-admin/AnalyticsTab.tsx",
     "src/components/mobile-admin/AdsTab.tsx",
     "src/components/mobile-admin/SettingsTab.tsx",
     "src/components/mobile-admin/MobileAdminApp.tsx",

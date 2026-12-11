@@ -1,11 +1,26 @@
 import React, { useEffect, useRef, useState } from "react";
 import { AdminArticle, supabase } from "../../lib/supabaseClient";
-import { CameraIcon, CloseIcon } from "./AdminIcons";
-import { ADMIN_CATEGORIES, uploadImageToMediaBucket } from "./helpers";
+import {
+  CameraIcon,
+  CheckIcon,
+  CloseIcon,
+  CopyLinkIcon,
+  ExternalLinkIcon,
+  ShareIcon,
+} from "./AdminIcons";
+import {
+  ADMIN_CATEGORIES,
+  buildArticlePermalink,
+  copyTextToClipboard,
+  shareArticleWithOneClick,
+  toBanglaDigits,
+  uploadImageToMediaBucket,
+} from "./helpers";
 
 interface StoryEditorSheetProps {
   article: AdminArticle | null;
   categories?: string[];
+  siteUrl?: string | null;
   onClose: () => void;
   onSaved: (message: string) => Promise<void> | void;
   onToast: (message: string) => void;
@@ -14,6 +29,7 @@ interface StoryEditorSheetProps {
 export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
   article,
   categories,
+  siteUrl,
   onClose,
   onSaved,
   onToast,
@@ -32,6 +48,10 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
   const [saving, setSaving] = useState(false);
   const [deleteArmed, setDeleteArmed] = useState(false);
   const [deleting, setDeleting] = useState(false);
+
+  const [publishedStory, setPublishedStory] = useState<AdminArticle | null>(null);
+  const [publishedFeedbackMsg, setPublishedFeedbackMsg] = useState("");
+  const [linkCopied, setLinkCopied] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -58,6 +78,29 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
     }
   };
 
+  const handleCopyPermalink = async (targetArticle: { id: string; title: string }) => {
+    const permalink = buildArticlePermalink(targetArticle.id, siteUrl);
+    const ok = await copyTextToClipboard(permalink);
+    if (ok) {
+      setLinkCopied(true);
+      onToast("সংবাদের লিংক কপি হয়েছে");
+      window.setTimeout(() => setLinkCopied(false), 2200);
+    } else {
+      onToast("লিংক কপি করা যায়নি");
+    }
+  };
+
+  const handleNativeShare = async (targetArticle: { id: string; title: string }) => {
+    const res = await shareArticleWithOneClick(targetArticle, siteUrl);
+    if (res === "copied") {
+      setLinkCopied(true);
+      onToast("লিংক কপি হয়েছে");
+      window.setTimeout(() => setLinkCopied(false), 2200);
+    } else if (res === "shared") {
+      onToast("সংবাদ শেয়ার হয়েছে");
+    }
+  };
+
   const handleSave = async (targetStatus: "draft" | "published") => {
     if (!supabase) return;
     const cleanTitle = title.trim();
@@ -71,8 +114,11 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
     setSaving(true);
     try {
       const nowIso = new Date().toISOString();
+      let savedRecord: AdminArticle | null = null;
+      let successMsg = "";
+
       if (article) {
-        const { error } = await supabase
+        const { data, error } = await supabase
           .from("articles")
           .update({
             title: cleanTitle,
@@ -83,32 +129,54 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
             published_at:
               targetStatus === "published" ? article.published_at || nowIso : article.published_at,
           })
-          .eq("id", article.id);
+          .eq("id", article.id)
+          .select("*")
+          .single();
 
         if (error) throw new Error(error.message);
-        await onSaved(
-          targetStatus === "published"
-            ? article.status === "published"
-              ? "খবর আপডেট হয়েছে"
-              : "খবর প্রকাশিত হয়েছে"
-            : "খসড়া হিসেবে সংরক্ষিত হয়েছে"
-        );
-      } else {
-        const { error } = await supabase.from("articles").insert({
+        savedRecord = (data as AdminArticle) || {
+          ...article,
           title: cleanTitle,
           body: cleanBody,
           category,
           image_url: imageUrl,
           status: targetStatus,
-          published_at: targetStatus === "published" ? nowIso : null,
-        });
+        };
+        successMsg =
+          targetStatus === "published"
+            ? article.status === "published"
+              ? "খবর আপডেট হয়েছে"
+              : "খবর প্রকাশিত হয়েছে"
+            : "খসড়া হিসেবে সংরক্ষিত হয়েছে";
+      } else {
+        const { data, error } = await supabase
+          .from("articles")
+          .insert({
+            title: cleanTitle,
+            body: cleanBody,
+            category,
+            image_url: imageUrl,
+            status: targetStatus,
+            published_at: targetStatus === "published" ? nowIso : null,
+          })
+          .select("*")
+          .single();
 
         if (error) throw new Error(error.message);
-        await onSaved(
-          targetStatus === "published" ? "খবর প্রকাশিত হয়েছে" : "খসড়া সংরক্ষিত হয়েছে"
-        );
+        savedRecord = data as AdminArticle;
+        successMsg =
+          targetStatus === "published" ? "খবর প্রকাশিত হয়েছে" : "খসড়া সংরক্ষিত হয়েছে";
       }
-      onClose();
+
+      await onSaved(successMsg);
+
+      if (targetStatus === "published" && savedRecord) {
+        setPublishedFeedbackMsg(successMsg);
+        setPublishedStory(savedRecord);
+        setLinkCopied(false);
+      } else {
+        onClose();
+      }
     } catch (err) {
       onToast(err instanceof Error ? err.message : "সংরক্ষণ ব্যর্থ হয়েছে");
     } finally {
@@ -138,6 +206,115 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
 
   const isEditingPublished = article?.status === "published";
 
+  const renderQuickShareBlock = (target: AdminArticle) => {
+    const permalink = buildArticlePermalink(target.id, siteUrl);
+    const encodedUrl = encodeURIComponent(permalink);
+    const encodedTitle = encodeURIComponent(target.title);
+    const canNativeShare = typeof navigator !== "undefined" && typeof navigator.share === "function";
+
+    return (
+      <div className="ma-share-panel">
+        <div className="ma-share-url-box">{permalink}</div>
+
+        <button
+          type="button"
+          className={`ma-btn-primary ${linkCopied ? "ma-btn-success" : ""}`}
+          onClick={() => handleCopyPermalink(target)}
+        >
+          {linkCopied ? <CheckIcon /> : <CopyLinkIcon />}
+          <span>{linkCopied ? "লিংক কপি হয়েছে ✓" : "১-ক্লিক লিংক কপি করুন"}</span>
+        </button>
+
+        <div className="ma-share-social-grid">
+          <a
+            href={`https://wa.me/?text=${encodedTitle}%20${encodedUrl}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="ma-share-brand-btn ma-share-brand-wa"
+          >
+            WhatsApp শেয়ার
+          </a>
+          <a
+            href={`https://www.facebook.com/sharer/sharer.php?u=${encodedUrl}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="ma-share-brand-btn ma-share-brand-fb"
+          >
+            Facebook শেয়ার
+          </a>
+        </div>
+
+        <div className="ma-share-social-grid">
+          {canNativeShare && (
+            <button
+              type="button"
+              className="ma-btn-secondary"
+              onClick={() => handleNativeShare(target)}
+            >
+              <ShareIcon />
+              <span>অন্যান্য অ্যাপ</span>
+            </button>
+          )}
+          <a
+            href={permalink}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="ma-btn-secondary"
+          >
+            <ExternalLinkIcon />
+            <span>ওয়েবসাইটে দেখুন</span>
+          </a>
+        </div>
+      </div>
+    );
+  };
+
+  if (publishedStory) {
+    return (
+      <div className="mobile-admin-sheet" role="dialog" aria-modal="true" aria-label="খবর শেয়ার করুন">
+        <header className="ma-sheet-header">
+          <div className="ma-sheet-header-inner">
+            <button
+              type="button"
+              className="ma-icon-btn-light"
+              onClick={onClose}
+              aria-label="বন্ধ করুন"
+            >
+              <CloseIcon />
+            </button>
+            <h2 className="ma-sheet-title">খবর শেয়ার করুন</h2>
+            <div className="ma-icon-btn-light" aria-hidden="true" />
+          </div>
+        </header>
+
+        <div className="ma-sheet-body">
+          <div className="ma-sheet-container">
+            <div className="ma-card ma-publish-success-card">
+              <div className="ma-publish-badge-row">
+                <span className="ma-badge ma-badge-published">{publishedFeedbackMsg}</span>
+                <span className="ma-muted-count">{publishedStory.category}</span>
+              </div>
+              <h3 className="ma-publish-headline">{publishedStory.title}</h3>
+              <p className="ma-muted-note">
+                এখন নিচের যেকোনো বাটনে ১-ক্লিক করে সরাসরি সংবাদের পার্মালিংক কপি বা শেয়ার করুন।
+              </p>
+
+              {renderQuickShareBlock(publishedStory)}
+            </div>
+          </div>
+        </div>
+
+        <footer className="ma-sheet-footer">
+          <div className="ma-sheet-footer-inner ma-sheet-footer-single">
+            <button type="button" className="ma-btn-primary" onClick={onClose}>
+              সম্পন্ন · তালিকায় ফিরে যান
+            </button>
+          </div>
+        </footer>
+      </div>
+    );
+  }
+
   return (
     <div className="mobile-admin-sheet" role="dialog" aria-modal="true" aria-label="খবর সম্পাদক">
       <header className="ma-sheet-header">
@@ -157,6 +334,19 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
 
       <div className="ma-sheet-body">
         <div className="ma-sheet-container">
+          {article && isEditingPublished && (
+            <div className="ma-card">
+              <div className="ma-ga-header">
+                <span className="ma-label ma-cat-header-label">প্রকাশিত লিংক ও শেয়ার</span>
+                <span className="ma-muted-count">
+                  {toBanglaDigits(Number(article.views || 0))} ভিউ ·{" "}
+                  {toBanglaDigits(Number(article.readers || 0))} পাঠক
+                </span>
+              </div>
+              {renderQuickShareBlock(article)}
+            </div>
+          )}
+
           <div className="ma-card">
             <input
               ref={fileInputRef}
@@ -280,7 +470,7 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
             {saving
               ? "সংরক্ষণ হচ্ছে..."
               : isEditingPublished
-              ? "আপডেট করুন"
+              ? "আপডেট ও শেয়ার"
               : "প্রকাশ করুন"}
           </button>
         </div>

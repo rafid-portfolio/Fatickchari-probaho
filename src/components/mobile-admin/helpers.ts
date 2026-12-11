@@ -187,3 +187,181 @@ export async function uploadImageToMediaBucket(
   }
   return data.publicUrl;
 }
+
+export function normalizeSiteBaseUrl(siteUrl?: string | null): string {
+  const raw = String(siteUrl || "").trim();
+  if (raw) {
+    const candidate = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
+    try {
+      const parsed = new URL(candidate);
+      if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+        return `${parsed.origin}${parsed.pathname}`.replace(/\/+$/, "");
+      }
+    } catch {
+      // Fallback to window origin
+    }
+  }
+  if (typeof window !== "undefined") {
+    return window.location.origin;
+  }
+  return "";
+}
+
+export function buildArticlePermalink(articleId: string, siteUrl?: string | null): string {
+  const cleanId = encodeURIComponent(articleId.trim());
+  const base = normalizeSiteBaseUrl(siteUrl);
+  return base ? `${base}/news/${cleanId}` : `/news/${cleanId}`;
+}
+
+export async function copyTextToClipboard(text: string): Promise<boolean> {
+  if (!text) return false;
+  if (
+    typeof navigator !== "undefined" &&
+    navigator.clipboard &&
+    typeof navigator.clipboard.writeText === "function"
+  ) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Fall back to execCommand
+    }
+  }
+  if (typeof document !== "undefined") {
+    const temp = document.createElement("textarea");
+    temp.value = text;
+    temp.setAttribute("readonly", "");
+    temp.style.position = "fixed";
+    temp.style.top = "-9999px";
+    temp.style.left = "-9999px";
+    temp.style.opacity = "0";
+    document.body.appendChild(temp);
+    temp.focus();
+    temp.select();
+    temp.setSelectionRange(0, text.length);
+    let ok = false;
+    try {
+      ok = document.execCommand("copy");
+    } catch {
+      ok = false;
+    }
+    document.body.removeChild(temp);
+    return ok;
+  }
+  return false;
+}
+
+export async function shareArticleWithOneClick(
+  article: { id: string; title: string },
+  siteUrl?: string | null
+): Promise<"shared" | "copied" | "failed"> {
+  const url = buildArticlePermalink(article.id, siteUrl);
+  if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
+    try {
+      await navigator.share({
+        title: article.title,
+        text: article.title,
+        url,
+      });
+      return "shared";
+    } catch (err) {
+      if (err instanceof Error && err.name === "AbortError") {
+        return "failed";
+      }
+    }
+  }
+  const copied = await copyTextToClipboard(url);
+  return copied ? "copied" : "failed";
+}
+
+export function isValidGaMeasurementId(raw?: string | null): boolean {
+  const val = String(raw || "").trim();
+  if (!val) return false;
+  return /^(G-[A-Z0-9]{4,}|GT-[A-Z0-9]{4,}|UA-\d+-\d+)$/i.test(val);
+}
+
+export function getDhakaTodayKey(): string {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Dhaka",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date());
+  const y = parts.find((p) => p.type === "year")?.value || "2026";
+  const m = parts.find((p) => p.type === "month")?.value || "12";
+  const d = parts.find((p) => p.type === "day")?.value || "10";
+  return `${y}-${m}-${d}`;
+}
+
+export function formatShortDayBn(isoDay: string): string {
+  const target = new Date(`${isoDay}T12:00:00+06:00`);
+  if (Number.isNaN(target.getTime())) return isoDay;
+  try {
+    return new Intl.DateTimeFormat("bn-BD", {
+      timeZone: "Asia/Dhaka",
+      day: "numeric",
+      month: "short",
+    }).format(target);
+  } catch {
+    return isoDay;
+  }
+}
+
+export const ANALYTICS_MIGRATION_SQL = `alter table public.articles add column if not exists views bigint not null default 0;
+alter table public.articles add column if not exists readers bigint not null default 0;
+alter table public.settings add column if not exists ga_measurement_id text not null default '';
+alter table public.settings add column if not exists ga_property_id text not null default '';
+alter table public.settings add column if not exists site_url text not null default '';
+
+create table if not exists public.site_daily_stats (
+  day date primary key,
+  views bigint not null default 0,
+  readers bigint not null default 0,
+  updated_at timestamptz not null default now()
+);
+
+alter table public.site_daily_stats enable row level security;
+drop policy if exists "Authenticated editor can read daily stats" on public.site_daily_stats;
+create policy "Authenticated editor can read daily stats"
+  on public.site_daily_stats for select
+  to authenticated using (auth.role() = 'authenticated');
+
+create or replace function public.record_article_read(
+  aid uuid,
+  is_unique_article boolean default true,
+  is_unique_site boolean default false
+) returns void language plpgsql security definer set search_path = public as $$
+declare
+  dhaka_day date := (now() at time zone 'Asia/Dhaka')::date;
+begin
+  update public.articles
+  set views = coalesce(views, 0) + 1,
+      readers = coalesce(readers, 0) + (case when is_unique_article then 1 else 0 end)
+  where id = aid and status = 'published';
+
+  if found then
+    insert into public.site_daily_stats (day, views, readers)
+    values (dhaka_day, 1, case when is_unique_site then 1 else 0 end)
+    on conflict (day) do update
+    set views = public.site_daily_stats.views + 1,
+        readers = public.site_daily_stats.readers + (case when is_unique_site then 1 else 0 end),
+        updated_at = now();
+  end if;
+end; $$;
+grant execute on function public.record_article_read(uuid, boolean, boolean) to anon, authenticated;
+
+create or replace function public.record_site_visit(
+  is_unique_site boolean default false
+) returns void language plpgsql security definer set search_path = public as $$
+declare
+  dhaka_day date := (now() at time zone 'Asia/Dhaka')::date;
+begin
+  insert into public.site_daily_stats (day, views, readers)
+  values (dhaka_day, 1, case when is_unique_site then 1 else 0 end)
+  on conflict (day) do update
+  set views = public.site_daily_stats.views + 1,
+      readers = public.site_daily_stats.readers + (case when is_unique_site then 1 else 0 end),
+      updated_at = now();
+end; $$;
+grant execute on function public.record_site_visit(boolean) to anon, authenticated;`;
+

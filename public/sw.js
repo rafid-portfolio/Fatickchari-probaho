@@ -39,7 +39,15 @@ self.addEventListener("fetch", (event) => {
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith("/api/")) return;
 
-  // Network-first with cache fallback
+  // Never intercept public website routes or /news/* permalinks
+  const isAdminResource =
+    url.pathname === "/admin" ||
+    url.pathname.startsWith("/admin/") ||
+    PRECACHE_URLS.includes(url.pathname);
+
+  if (!isAdminResource) return;
+
+  // Network-first with cache fallback for Admin PWA
   event.respondWith(
     fetch(request)
       .then((networkResponse) => {

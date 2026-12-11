@@ -15,6 +15,7 @@ interface PublicHomeViewProps {
   categoryFilter?: string;
   searchQuery?: string;
   onNavigate: (href: string) => void;
+  onRetry?: () => void;
 }
 
 export const PublicHomeView: React.FC<PublicHomeViewProps> = ({
@@ -22,8 +23,9 @@ export const PublicHomeView: React.FC<PublicHomeViewProps> = ({
   categoryFilter = "",
   searchQuery = "",
   onNavigate,
+  onRetry,
 }) => {
-  const { articles, popularArticles, ads, settings } = snapshot;
+  const { articles, popularArticles, ads, settings, dbError } = snapshot;
 
   const handleLink = (e: React.MouseEvent<HTMLAnchorElement>, href: string) => {
     e.preventDefault();
@@ -288,7 +290,26 @@ export const PublicHomeView: React.FC<PublicHomeViewProps> = ({
         {articles.length === 0 ? (
           <section className="fp-sec-first">
             <div className="fp-empty-state">
-              <p className="fp-empty-title">এখনো কোনো সংবাদ প্রকাশিত হয়নি।</p>
+              {dbError ? (
+                <>
+                  <p className="fp-empty-title">
+                    সংবাদ লোড করতে সাময়িক সমস্যা হচ্ছে। অনুগ্রহ করে আবার চেষ্টা করুন।
+                  </p>
+                  {onRetry && (
+                    <div className="fp-empty-actions">
+                      <button
+                        type="button"
+                        onClick={onRetry}
+                        className="fp-empty-back-btn"
+                      >
+                        পুনরায় চেষ্টা করুন
+                      </button>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <p className="fp-empty-title">এখনো কোনো সংবাদ প্রকাশিত হয়নি।</p>
+              )}
             </div>
           </section>
         ) : (

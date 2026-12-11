@@ -26,6 +26,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   const [phone, setPhone] = useState(settings?.phone || "");
   const [whatsapp, setWhatsapp] = useState(settings?.whatsapp || settings?.phone || "");
   const [facebook, setFacebook] = useState(settings?.facebook || "");
+  const [siteUrl, setSiteUrl] = useState(settings?.site_url || "");
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -39,6 +40,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
     setPhone(settings?.phone || "");
     setWhatsapp(settings?.whatsapp || settings?.phone || "");
     setFacebook(settings?.facebook || "");
+    setSiteUrl(settings?.site_url || "");
   }, [settings]);
 
   const handleAddCategory = () => {
@@ -115,19 +117,27 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
           ...basePayload,
           categories: finalCategories.join(", "),
           whatsapp: whatsapp.trim(),
+          site_url: siteUrl.trim().replace(/\/+$/, ""),
+          ga_measurement_id: settings?.ga_measurement_id || "",
+          ga_property_id: settings?.ga_property_id || "",
         },
         { onConflict: "id" }
       );
 
       if (error) {
         const msg = error.message || "";
-        if (msg.includes("categories") || msg.includes("whatsapp")) {
+        if (
+          msg.includes("categories") ||
+          msg.includes("whatsapp") ||
+          msg.includes("site_url") ||
+          msg.includes("ga_measurement_id")
+        ) {
           const fallback = await supabase
             .from("settings")
             .upsert(basePayload, { onConflict: "id" });
           if (fallback.error) throw new Error(fallback.error.message);
           await onSaved();
-          onToast("সেটিংস সেভ হয়েছে (ক্যাটাগরি/হোয়াটসঅ্যাপ চালু করতে schema.sql আপডেট করুন)");
+          onToast("সেটিংস সেভ হয়েছে (সম্পূর্ণ ফিচারের জন্য schema.sql আপডেট করুন)");
           return;
         }
         throw new Error(msg);
@@ -355,6 +365,24 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             placeholder="https://facebook.com/..."
             value={facebook}
             onChange={(e) => setFacebook(e.target.value)}
+          />
+        </div>
+
+        <div className="ma-field">
+          <label htmlFor="settings-site-url" className="ma-label">
+            মূল ওয়েবসাইটের ঠিকানা (পার্মালিংক শেয়ারের জন্য)
+          </label>
+          <input
+            id="settings-site-url"
+            type="url"
+            className="ma-input"
+            placeholder={
+              typeof window !== "undefined"
+                ? window.location.origin
+                : "https://yourwebsite.com"
+            }
+            value={siteUrl}
+            onChange={(e) => setSiteUrl(e.target.value)}
           />
         </div>
       </section>

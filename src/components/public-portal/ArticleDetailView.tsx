@@ -2,12 +2,14 @@ import React, { useEffect, useMemo } from "react";
 import {
   formatDhakaDisplayDate,
   formatRelativeBanglaTime,
+  getArticleCanonicalUrl,
+  getArticlePermalinkPath,
   getDhakaDateKey,
-  isValidUuid,
   PublicAd,
   PublicArticle,
+  toAbsolutePublicUrl,
+  trackArticleReadAnalytics,
 } from "../../lib/publicPortalData";
-import { supabase } from "../../lib/supabaseClient";
 import { ArticleShareBar } from "./ArticleShareBar";
 import { PortalAdSlot } from "./PortalAdSlot";
 import { PortalPhoto } from "./PortalPhoto";
@@ -17,6 +19,7 @@ interface ArticleDetailViewProps {
   relatedArticles: PublicArticle[];
   allArticles?: PublicArticle[];
   articleAd?: PublicAd;
+  siteUrl?: string | null;
   onNavigate: (href: string) => void;
 }
 
@@ -25,38 +28,50 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
   relatedArticles,
   allArticles,
   articleAd,
+  siteUrl,
   onNavigate,
 }) => {
   useEffect(() => {
-    if (!supabase || !isValidUuid(article.id)) return;
-    Promise.resolve(supabase.rpc("inc_views", { aid: article.id })).catch(
-      () => undefined
-    );
+    trackArticleReadAnalytics(article.id);
   }, [article.id]);
 
   useEffect(() => {
     document.title = `${article.title} — দৈনিক ফটিকছড়ি প্রবাহ`;
 
-    const setMeta = (selector: string, content: string) => {
-      const el = document.querySelector<HTMLMetaElement>(selector);
-      if (el) el.content = content;
+    const setMeta = (attr: "name" | "property", key: string, content: string) => {
+      let el = document.querySelector<HTMLMetaElement>(`meta[${attr}="${key}"]`);
+      if (!el) {
+        el = document.createElement("meta");
+        el.setAttribute(attr, key);
+        document.head.appendChild(el);
+      }
+      el.content = content;
     };
 
     const excerpt = article.body.replace(/\s+/g, " ").trim().slice(0, 155);
-    setMeta('meta[name="description"]', excerpt);
-    setMeta('meta[property="og:title"]', article.title);
-    setMeta('meta[property="og:description"]', excerpt);
+    const canonicalUrl = getArticleCanonicalUrl(article.id, siteUrl);
+    const absImage = toAbsolutePublicUrl(article.image_url, siteUrl);
 
-    if (article.image_url) {
-      let ogImg = document.querySelector<HTMLMetaElement>('meta[property="og:image"]');
-      if (!ogImg) {
-        ogImg = document.createElement("meta");
-        ogImg.setAttribute("property", "og:image");
-        document.head.appendChild(ogImg);
-      }
-      ogImg.content = article.image_url;
+    setMeta("name", "description", excerpt);
+    setMeta("property", "og:title", article.title);
+    setMeta("property", "og:description", excerpt);
+    setMeta("property", "og:url", canonicalUrl);
+    setMeta("name", "twitter:title", article.title);
+    setMeta("name", "twitter:description", excerpt);
+
+    if (absImage) {
+      setMeta("property", "og:image", absImage);
+      setMeta("name", "twitter:image", absImage);
     }
-  }, [article]);
+
+    let canonicalLink = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
+    if (!canonicalLink) {
+      canonicalLink = document.createElement("link");
+      canonicalLink.setAttribute("rel", "canonical");
+      document.head.appendChild(canonicalLink);
+    }
+    canonicalLink.setAttribute("href", canonicalUrl);
+  }, [article, siteUrl]);
 
   const paragraphs = article.body
     .split(/\n+/)
@@ -164,7 +179,11 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
           </a>
         </div>
 
-        <ArticleShareBar title={article.title} articleId={article.id} />
+        <ArticleShareBar
+          title={article.title}
+          articleId={article.id}
+          siteUrl={siteUrl}
+        />
       </div>
 
       {/* Middle-of-article Ad slot (supports image, text+link, or off) */}
@@ -175,10 +194,8 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
         <nav className="fp-prev-next" aria-label="পূর্ববর্তী ও পরবর্তী সংবাদ">
           {prevArticle ? (
             <a
-              href={`/news/${encodeURIComponent(prevArticle.id)}`}
-              onClick={(e) =>
-                handleLink(e, `/news/${encodeURIComponent(prevArticle.id)}`)
-              }
+              href={getArticlePermalinkPath(prevArticle.id)}
+              onClick={(e) => handleLink(e, getArticlePermalinkPath(prevArticle.id))}
               className="fp-prev-next-item"
             >
               <span className="fp-prev-next-label">‹ পূর্ববর্তী সংবাদ</span>
@@ -190,10 +207,8 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
 
           {nextArticle ? (
             <a
-              href={`/news/${encodeURIComponent(nextArticle.id)}`}
-              onClick={(e) =>
-                handleLink(e, `/news/${encodeURIComponent(nextArticle.id)}`)
-              }
+              href={getArticlePermalinkPath(nextArticle.id)}
+              onClick={(e) => handleLink(e, getArticlePermalinkPath(nextArticle.id))}
               className="fp-prev-next-item fp-prev-next-item--right"
             >
               <span className="fp-prev-next-label">পরবর্তী সংবাদ ›</span>
@@ -215,7 +230,7 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
           </h2>
           <div className="fp-grid-4">
             {readMoreArticles.map((item) => {
-              const href = `/news/${encodeURIComponent(item.id)}`;
+              const href = getArticlePermalinkPath(item.id);
               return (
                 <article key={item.id} className="fp-card">
                   <a

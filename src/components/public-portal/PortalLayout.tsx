@@ -278,9 +278,23 @@ export const PortalLayout: React.FC<PortalLayoutProps> = ({
               </a>
             </div>
 
-            <span className="fp-footer-copy">
-              স্বত্ব © ২০২৬ দৈনিক ফটিকছড়ি প্রবাহ
-            </span>
+            <div className="fp-footer-legal">
+              <span className="fp-footer-copy">
+                স্বত্ব © ২০২৬ দৈনিক ফটিকছড়ি প্রবাহ
+              </span>
+              <span className="fp-footer-sep" aria-hidden="true">·</span>
+              <span className="fp-footer-credit-dev">
+                Developed By{" "}
+                <a
+                  href="https://rafid-ayman.web.app"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="fp-footer-dev-link"
+                >
+                  S M Rafid Ayman
+                </a>
+              </span>
+            </div>
           </div>
         </div>
       </footer>

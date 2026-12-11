@@ -1,5 +1,6 @@
 import "dotenv/config";
 import express from "express";
+import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 import {
@@ -500,9 +501,127 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(__dirname, "dist");
+    const indexHtmlPath = path.join(distDir, "index.html");
     app.use(express.static(distDir));
+
+    const escapeHtmlAttr = (val: string) =>
+      val
+        .replace(/&/g, "&amp;")
+        .replace(/"/g, "&quot;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;");
+
+    app.get(["/news/*", "/article/*"], async (req, res) => {
+      try {
+        let html = fs.readFileSync(indexHtmlPath, "utf8");
+        const uuidMatch = req.path.match(
+          /[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/i
+        );
+        const sbUrl = (process.env.VITE_SUPABASE_URL || "").trim().replace(/\/+$/, "");
+        const sbKey = (process.env.VITE_SUPABASE_ANON_KEY || "").trim();
+        const siteOriginRaw = (process.env.VITE_SITE_URL || "https://probaho-news.vercel.app")
+          .trim()
+          .replace(/\/+$/, "");
+        const siteOrigin = /^https?:\/\//i.test(siteOriginRaw)
+          ? siteOriginRaw
+          : `https://${siteOriginRaw}`;
+
+        if (uuidMatch && sbUrl && sbKey) {
+          const articleId = uuidMatch[0].toLowerCase();
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 1600);
+          try {
+            const resp = await fetch(
+              `${sbUrl}/rest/v1/articles?select=id,title,body,category,image_url,published_at,created_at&id=eq.${articleId}&status=eq.published&limit=1`,
+              {
+                headers: {
+                  apikey: sbKey,
+                  Authorization: `Bearer ${sbKey}`,
+                },
+                signal: controller.signal,
+              }
+            );
+            if (resp.ok) {
+              const rows = (await resp.json()) as Array<{
+                id?: string;
+                title?: string;
+                body?: string;
+                category?: string;
+                image_url?: string | null;
+                published_at?: string | null;
+                created_at?: string;
+              }>;
+              const article = rows?.[0];
+              if (article?.title) {
+                const canonicalUrl = `${siteOrigin}/news/${encodeURIComponent(articleId)}`;
+                const titleEsc = escapeHtmlAttr(`${article.title} — দৈনিক ফটিকছড়ি প্রবাহ`);
+                const ogTitleEsc = escapeHtmlAttr(article.title);
+                const descEsc = escapeHtmlAttr(
+                  String(article.body || "").replace(/\s+/g, " ").trim().slice(0, 155)
+                );
+                const canonicalEsc = escapeHtmlAttr(canonicalUrl);
+                html = html
+                  .replace(/<title>[^<]*<\/title>/, `<title>${titleEsc}</title>`)
+                  .replace(
+                    /<meta\s+name="description"\s+content="[^"]*"\s*\/?>/,
+                    `<meta name="description" content="${descEsc}" />`
+                  )
+                  .replace(
+                    /<meta\s+property="og:title"\s+content="[^"]*"\s*\/?>/,
+                    `<meta property="og:title" content="${ogTitleEsc}" />`
+                  )
+                  .replace(
+                    /<meta\s+property="og:description"\s+content="[^"]*"\s*\/?>/,
+                    `<meta property="og:description" content="${descEsc}" />`
+                  )
+                  .replace(
+                    /<meta\s+property="og:type"\s+content="[^"]*"\s*\/?>/,
+                    `<meta property="og:type" content="article" />`
+                  );
+
+                const extraMeta: string[] = [
+                  `<link rel="canonical" href="${canonicalEsc}" />`,
+                  `<meta property="og:url" content="${canonicalEsc}" />`,
+                  `<meta name="twitter:title" content="${ogTitleEsc}" />`,
+                  `<meta name="twitter:description" content="${descEsc}" />`,
+                ];
+                const pubDate = article.published_at || article.created_at;
+                if (pubDate) {
+                  extraMeta.push(
+                    `<meta property="article:published_time" content="${escapeHtmlAttr(pubDate)}" />`
+                  );
+                }
+                const imgRaw = String(article.image_url || "").trim();
+                const absImg = imgRaw
+                  ? imgRaw.startsWith("http://") || imgRaw.startsWith("https://")
+                    ? imgRaw
+                    : `${sbUrl}/storage/v1/object/public/media/${imgRaw.replace(/^\/+/, "").replace(/^media\//, "")}`
+                  : `${siteOrigin}/logo.png`;
+                const imgEsc = escapeHtmlAttr(absImg);
+                extraMeta.push(`<meta property="og:image" content="${imgEsc}" />`);
+                extraMeta.push(`<meta name="twitter:image" content="${imgEsc}" />`);
+
+                html = html.replace(
+                  "</head>",
+                  `  ${extraMeta.join("\n  ")}\n  </head>`
+                );
+              }
+            }
+          } catch {
+            // Fall back to base index.html
+          } finally {
+            clearTimeout(timer);
+          }
+        }
+        res.setHeader("Content-Type", "text/html; charset=utf-8");
+        return res.send(html);
+      } catch {
+        return res.sendFile(indexHtmlPath);
+      }
+    });
+
     app.get("*", (_req, res) => {
-      res.sendFile(path.join(distDir, "index.html"));
+      res.sendFile(indexHtmlPath);
     });
   }
 

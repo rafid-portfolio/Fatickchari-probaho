@@ -19,12 +19,14 @@ create table if not exists public.articles (
   image_url text,
   status text not null default 'draft' check (status in ('draft', 'published')),
   views bigint not null default 0,
+  readers bigint not null default 0,
   published_at timestamptz,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
 
 alter table public.articles add column if not exists views bigint not null default 0;
+alter table public.articles add column if not exists readers bigint not null default 0;
 
 create index if not exists articles_created_at_idx on public.articles (created_at desc);
 create index if not exists articles_status_idx on public.articles (status);
@@ -43,6 +45,72 @@ as $$
 $$;
 
 grant execute on function public.inc_views(uuid) to anon, authenticated;
+
+-- Daily site analytics table (Asia/Dhaka date)
+create table if not exists public.site_daily_stats (
+  day date primary key,
+  views bigint not null default 0,
+  readers bigint not null default 0,
+  updated_at timestamptz not null default now()
+);
+
+-- Atomic article read & unique reader tracking RPC
+create or replace function public.record_article_read(
+  aid uuid,
+  is_unique_article boolean default true,
+  is_unique_site boolean default false
+)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  dhaka_day date := (now() at time zone 'Asia/Dhaka')::date;
+begin
+  update public.articles
+  set
+    views = coalesce(views, 0) + 1,
+    readers = coalesce(readers, 0) + (case when is_unique_article then 1 else 0 end)
+  where id = aid and status = 'published';
+
+  if found then
+    insert into public.site_daily_stats (day, views, readers)
+    values (dhaka_day, 1, case when is_unique_site then 1 else 0 end)
+    on conflict (day) do update
+    set
+      views = public.site_daily_stats.views + 1,
+      readers = public.site_daily_stats.readers + (case when is_unique_site then 1 else 0 end),
+      updated_at = now();
+  end if;
+end;
+$$;
+
+grant execute on function public.record_article_read(uuid, boolean, boolean) to anon, authenticated;
+
+-- Atomic page visit tracking RPC (homepage, category, epaper)
+create or replace function public.record_site_visit(
+  is_unique_site boolean default false
+)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  dhaka_day date := (now() at time zone 'Asia/Dhaka')::date;
+begin
+  insert into public.site_daily_stats (day, views, readers)
+  values (dhaka_day, 1, case when is_unique_site then 1 else 0 end)
+  on conflict (day) do update
+  set
+    views = public.site_daily_stats.views + 1,
+    readers = public.site_daily_stats.readers + (case when is_unique_site then 1 else 0 end),
+    updated_at = now();
+end;
+$$;
+
+grant execute on function public.record_site_visit(boolean) to anon, authenticated;
 
 -- 2. Ads Table (slots: top, mid, mid2, article, side, side2)
 create table if not exists public.ads (
@@ -88,21 +156,30 @@ create table if not exists public.settings (
   phone text not null default '',
   whatsapp text not null default '',
   facebook text not null default '',
+  ga_measurement_id text not null default '',
+  ga_property_id text not null default '',
+  site_url text not null default '',
   updated_at timestamptz not null default now()
 );
 
 alter table public.settings add column if not exists trending text not null default '';
 alter table public.settings add column if not exists categories text not null default '';
 alter table public.settings add column if not exists whatsapp text not null default '';
+alter table public.settings add column if not exists ga_measurement_id text not null default '';
+alter table public.settings add column if not exists ga_property_id text not null default '';
+alter table public.settings add column if not exists site_url text not null default '';
 
-insert into public.settings (id, ticker, trending, categories, about, editor, address, email, phone, whatsapp, facebook)
-values ('default', '', '', '', '', '', '', '', '', '', '')
+insert into public.settings (
+  id, ticker, trending, categories, about, editor, address, email, phone, whatsapp, facebook, ga_measurement_id, ga_property_id, site_url
+)
+values ('default', '', '', '', '', '', '', '', '', '', '', '', '', '')
 on conflict (id) do nothing;
 
 -- Automatically keep updated_at fresh
 create or replace function public.set_updated_at()
 returns trigger
 language plpgsql
+set search_path = public
 as $$
 begin
   new.updated_at = now();
@@ -134,6 +211,13 @@ for each row execute function public.set_updated_at();
 alter table public.articles enable row level security;
 alter table public.ads enable row level security;
 alter table public.settings enable row level security;
+alter table public.site_daily_stats enable row level security;
+
+drop policy if exists "Authenticated editor can read daily stats" on public.site_daily_stats;
+create policy "Authenticated editor can read daily stats"
+  on public.site_daily_stats for select
+  to authenticated
+  using (auth.role() = 'authenticated');
 
 -- Articles policies
 drop policy if exists "Public can read published articles" on public.articles;

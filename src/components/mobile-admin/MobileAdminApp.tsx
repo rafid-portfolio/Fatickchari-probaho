@@ -4,12 +4,17 @@ import "../../styles/mobile-admin.css";
 import {
   AdminAd,
   AdminArticle,
+  AdminDailyStat,
   AdminSettings,
   isSupabaseConfigured,
   supabase,
 } from "../../lib/supabaseClient";
 import {
   AdIcon,
+  AnalyticsIcon,
+  CheckIcon,
+  CopyLinkIcon,
+  ExternalLinkIcon,
   HomeIcon,
   ImagePlaceholderIcon,
   InstallIcon,
@@ -17,26 +22,34 @@ import {
   PlusIcon,
   SearchIcon,
   SettingsIcon,
+  ShareIcon,
   SignOutIcon,
 } from "./AdminIcons";
 import { AdminLoginScreen } from "./AdminLoginScreen";
 import { AdsTab } from "./AdsTab";
+import { AnalyticsTab } from "./AnalyticsTab";
 import { SettingsTab } from "./SettingsTab";
 import { StoryEditorSheet } from "./StoryEditorSheet";
 import {
+  buildArticlePermalink,
+  copyTextToClipboard,
   formatRelativeTimeBn,
+  getDhakaTodayKey,
   isTodayLocal,
+  isValidGaMeasurementId,
   parseAdminCategories,
+  shareArticleWithOneClick,
   toBanglaDigits,
 } from "./helpers";
 import { usePWAInstall } from "./usePWAInstall";
 
-type AdminTab = "home" | "news" | "ads" | "settings";
+type AdminTab = "home" | "news" | "analytics" | "ads" | "settings";
 type StatusFilter = "all" | "published" | "draft";
 
 const TAB_TITLES: Record<AdminTab, string> = {
   home: "হোম",
   news: "খবর",
+  analytics: "পরিসংখ্যান",
   ads: "বিজ্ঞাপন",
   settings: "সেটিংস",
 };
@@ -47,12 +60,15 @@ export const MobileAdminApp: React.FC = () => {
   const [activeTab, setActiveTab] = useState<AdminTab>("home");
 
   const [articles, setArticles] = useState<AdminArticle[]>([]);
+  const [dailyStats, setDailyStats] = useState<AdminDailyStat[]>([]);
+  const [analyticsSchemaReady, setAnalyticsSchemaReady] = useState<boolean>(true);
   const [ads, setAds] = useState<AdminAd[]>([]);
   const [settings, setSettings] = useState<AdminSettings | null>(null);
   const [loadingData, setLoadingData] = useState(false);
 
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
+  const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const [editorOpen, setEditorOpen] = useState(false);
   const [editingArticle, setEditingArticle] = useState<AdminArticle | null>(null);
@@ -114,22 +130,42 @@ export const MobileAdminApp: React.FC = () => {
     if (!supabase || !session) return;
     setLoadingData(true);
     try {
-      const [articlesRes, adsRes, settingsRes] = await Promise.all([
+      const [articlesRes, adsRes, settingsRes, dailyRes] = await Promise.all([
         supabase
           .from("articles")
           .select("*")
           .order("created_at", { ascending: false }),
         supabase.from("ads").select("*"),
         supabase.from("settings").select("*").eq("id", "default").maybeSingle(),
+        supabase
+          .from("site_daily_stats")
+          .select("*")
+          .order("day", { ascending: false })
+          .limit(30),
       ]);
 
       if (articlesRes.error) throw new Error(articlesRes.error.message);
       if (adsRes.error) throw new Error(adsRes.error.message);
       if (settingsRes.error) throw new Error(settingsRes.error.message);
 
-      setArticles((articlesRes.data as AdminArticle[]) || []);
+      const loadedArticles = (articlesRes.data as AdminArticle[]) || [];
+      const loadedSettings = (settingsRes.data as AdminSettings | null) || null;
+      const loadedDaily =
+        !dailyRes.error && Array.isArray(dailyRes.data)
+          ? (dailyRes.data as AdminDailyStat[])
+          : [];
+
+      const hasSettingsGa = Boolean(
+        loadedSettings && "ga_measurement_id" in loadedSettings
+      );
+      const hasReadersCol =
+        loadedArticles.length === 0 || "readers" in loadedArticles[0];
+      setAnalyticsSchemaReady(!dailyRes.error && hasSettingsGa && hasReadersCol);
+
+      setArticles(loadedArticles);
+      setDailyStats(loadedDaily);
       setAds((adsRes.data as AdminAd[]) || []);
-      setSettings((settingsRes.data as AdminSettings | null) || null);
+      setSettings(loadedSettings);
     } catch (err) {
       showToast(err instanceof Error ? err.message : "তথ্য লোড করা যায়নি");
     } finally {
@@ -147,6 +183,7 @@ export const MobileAdminApp: React.FC = () => {
     if (!supabase) return;
     await supabase.auth.signOut();
     setArticles([]);
+    setDailyStats([]);
     setAds([]);
     setSettings(null);
     setEditorOpen(false);
@@ -162,13 +199,53 @@ export const MobileAdminApp: React.FC = () => {
     setEditorOpen(true);
   };
 
+  const handleQuickCopyLink = async (story: AdminArticle) => {
+    const permalink = buildArticlePermalink(story.id, settings?.site_url);
+    const ok = await copyTextToClipboard(permalink);
+    if (ok) {
+      setCopiedId(story.id);
+      showToast("সংবাদের লিংক কপি হয়েছে");
+      window.setTimeout(() => {
+        setCopiedId((curr) => (curr === story.id ? null : curr));
+      }, 2000);
+    } else {
+      showToast("লিংক কপি করা যায়নি");
+    }
+  };
+
+  const handleQuickShare = async (story: AdminArticle) => {
+    const result = await shareArticleWithOneClick(story, settings?.site_url);
+    if (result === "copied") {
+      showToast("শেয়ারের জন্য সংবাদের লিংক কপি হয়েছে");
+    } else if (result === "shared") {
+      showToast("সংবাদ শেয়ার সম্পন্ন");
+    }
+  };
+
   const stats = useMemo(() => {
     const total = articles.length;
     const published = articles.filter((a) => a.status === "published").length;
     const draft = articles.filter((a) => a.status === "draft").length;
     const today = articles.filter((a) => isTodayLocal(a.created_at)).length;
-    return { total, published, draft, today };
-  }, [articles]);
+
+    const articleViews = articles.reduce((sum, a) => sum + Number(a.views || 0), 0);
+    const articleReaders = articles.reduce((sum, a) => sum + Number(a.readers || 0), 0);
+    const dailyViews = dailyStats.reduce((sum, d) => sum + Number(d.views || 0), 0);
+    const dailyReaders = dailyStats.reduce((sum, d) => sum + Number(d.readers || 0), 0);
+
+    const todayKey = getDhakaTodayKey();
+    const todayStat = dailyStats.find((d) => d.day === todayKey);
+
+    return {
+      total,
+      published,
+      draft,
+      today,
+      totalViews: Math.max(articleViews, dailyViews),
+      totalReaders: Math.max(articleReaders, dailyReaders),
+      todayViews: Number(todayStat?.views || 0),
+    };
+  }, [articles, dailyStats]);
 
   const recentStories = useMemo(() => articles.slice(0, 5), [articles]);
   const activeCategories = useMemo(
@@ -189,6 +266,9 @@ export const MobileAdminApp: React.FC = () => {
     });
   }, [articles, searchQuery, statusFilter]);
 
+  const gaMeasurementId = (settings?.ga_measurement_id || "").trim().toUpperCase();
+  const isGaConnected = isValidGaMeasurementId(gaMeasurementId);
+
   if (!authReady) {
     return (
       <div className="mobile-admin-root ma-login-page">
@@ -204,36 +284,80 @@ export const MobileAdminApp: React.FC = () => {
     return <AdminLoginScreen onSuccess={() => undefined} />;
   }
 
-  const renderStoryRow = (story: AdminArticle) => (
-    <button
-      key={story.id}
-      type="button"
-      className="ma-story-item"
-      onClick={() => openEditStory(story)}
-    >
-      {story.image_url ? (
-        <img src={story.image_url} alt={story.title} className="ma-story-thumb" />
-      ) : (
-        <div className="ma-story-thumb-empty" aria-hidden="true">
-          <ImagePlaceholderIcon />
-        </div>
-      )}
-      <div className="ma-story-content">
-        <h3 className="ma-story-title">{story.title}</h3>
-        <div className="ma-story-meta">
-          <span
-            className={`ma-badge ${
-              story.status === "published" ? "ma-badge-published" : "ma-badge-draft"
-            }`}
-          >
-            {story.status === "published" ? "প্রকাশিত" : "খসড়া"}
-          </span>
-          <span>{story.category}</span>
-          <span>{formatRelativeTimeBn(story.created_at)}</span>
-        </div>
+  const renderStoryRow = (story: AdminArticle) => {
+    const isPublished = story.status === "published";
+    const permalink = buildArticlePermalink(story.id, settings?.site_url);
+    const isCopied = copiedId === story.id;
+    const viewCount = Number(story.views || 0);
+    const readerCount = Number(story.readers || 0);
+
+    return (
+      <div key={story.id} className="ma-story-card">
+        <button
+          type="button"
+          className="ma-story-item ma-story-item-inner"
+          onClick={() => openEditStory(story)}
+        >
+          {story.image_url ? (
+            <img src={story.image_url} alt={story.title} className="ma-story-thumb" />
+          ) : (
+            <div className="ma-story-thumb-empty" aria-hidden="true">
+              <ImagePlaceholderIcon />
+            </div>
+          )}
+          <div className="ma-story-content">
+            <h3 className="ma-story-title">{story.title}</h3>
+            <div className="ma-story-meta">
+              <span
+                className={`ma-badge ${
+                  isPublished ? "ma-badge-published" : "ma-badge-draft"
+                }`}
+              >
+                {isPublished ? "প্রকাশিত" : "খসড়া"}
+              </span>
+              <span>{story.category}</span>
+              <span>{formatRelativeTimeBn(story.created_at)}</span>
+              {isPublished && (
+                <span className="ma-story-views">
+                  {toBanglaDigits(viewCount)} ভিউ · {toBanglaDigits(readerCount)} পাঠক
+                </span>
+              )}
+            </div>
+          </div>
+        </button>
+
+        {isPublished && (
+          <div className="ma-story-quickbar">
+            <button
+              type="button"
+              className={`ma-quick-btn ${isCopied ? "ma-quick-btn--copied" : ""}`}
+              onClick={() => handleQuickCopyLink(story)}
+            >
+              {isCopied ? <CheckIcon /> : <CopyLinkIcon />}
+              <span>{isCopied ? "কপি হয়েছে" : "লিংক কপি"}</span>
+            </button>
+            <button
+              type="button"
+              className="ma-quick-btn"
+              onClick={() => handleQuickShare(story)}
+            >
+              <ShareIcon />
+              <span>শেয়ার</span>
+            </button>
+            <a
+              href={permalink}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="ma-quick-btn"
+            >
+              <ExternalLinkIcon />
+              <span>দেখুন</span>
+            </a>
+          </div>
+        )}
       </div>
-    </button>
-  );
+    );
+  };
 
   return (
     <div className="mobile-admin-root">
@@ -286,24 +410,53 @@ export const MobileAdminApp: React.FC = () => {
               <span>নতুন খবর লিখুন</span>
             </button>
 
+            <button
+              type="button"
+              className="ma-ga-status-banner"
+              onClick={() => setActiveTab("analytics")}
+            >
+              <div className="ma-ga-status-left">
+                <span
+                  className={`ma-ga-dot ${isGaConnected ? "ma-ga-dot--on" : ""}`}
+                  aria-hidden="true"
+                />
+                <span>
+                  {isGaConnected
+                    ? `Google Analytics সংযুক্ত (${gaMeasurementId})`
+                    : "Google Analytics সংযুক্ত করুন ও পাঠক পরিসংখ্যান দেখুন"}
+                </span>
+              </div>
+              <span className="ma-ga-status-arrow">বিস্তারিত ›</span>
+            </button>
+
             <div className="ma-stats-grid">
               <div className="ma-stat-card">
                 <div className="ma-stat-value ma-stat-value-red">
-                  {toBanglaDigits(stats.total)}
+                  {toBanglaDigits(stats.totalViews)}
                 </div>
-                <div className="ma-stat-label">মোট খবর</div>
+                <div className="ma-stat-label">মোট ভিউ</div>
+              </div>
+              <div className="ma-stat-card">
+                <div className="ma-stat-value">
+                  {toBanglaDigits(stats.totalReaders)}
+                </div>
+                <div className="ma-stat-label">মোট পাঠক (পড়েছেন)</div>
               </div>
               <div className="ma-stat-card">
                 <div className="ma-stat-value">{toBanglaDigits(stats.published)}</div>
-                <div className="ma-stat-label">প্রকাশিত</div>
+                <div className="ma-stat-label">প্রকাশিত খবর</div>
+              </div>
+              <div className="ma-stat-card">
+                <div className="ma-stat-value">{toBanglaDigits(stats.todayViews)}</div>
+                <div className="ma-stat-label">আজকের ভিউ</div>
+              </div>
+              <div className="ma-stat-card">
+                <div className="ma-stat-value">{toBanglaDigits(stats.total)}</div>
+                <div className="ma-stat-label">মোট খবর ({toBanglaDigits(stats.today)}টি আজ)</div>
               </div>
               <div className="ma-stat-card">
                 <div className="ma-stat-value">{toBanglaDigits(stats.draft)}</div>
                 <div className="ma-stat-label">খসড়া</div>
-              </div>
-              <div className="ma-stat-card">
-                <div className="ma-stat-value">{toBanglaDigits(stats.today)}</div>
-                <div className="ma-stat-label">আজকের খবর</div>
               </div>
             </div>
 
@@ -381,6 +534,18 @@ export const MobileAdminApp: React.FC = () => {
           </div>
         )}
 
+        {activeTab === "analytics" && (
+          <AnalyticsTab
+            articles={articles}
+            dailyStats={dailyStats}
+            settings={settings}
+            analyticsSchemaReady={analyticsSchemaReady}
+            onSaved={loadAllData}
+            onRefresh={loadAllData}
+            onToast={showToast}
+          />
+        )}
+
         {activeTab === "ads" && (
           <AdsTab ads={ads} onSaved={loadAllData} onToast={showToast} />
         )}
@@ -402,7 +567,7 @@ export const MobileAdminApp: React.FC = () => {
       )}
 
       <nav className="ma-tabbar" aria-label="প্রধান নেভিগেশন">
-        <div className="ma-tabbar-inner">
+        <div className="ma-tabbar-inner ma-tabbar-inner-5">
           <button
             type="button"
             className={`ma-tab-btn ${activeTab === "home" ? "ma-tab-btn-active" : ""}`}
@@ -418,6 +583,14 @@ export const MobileAdminApp: React.FC = () => {
           >
             <NewsIcon />
             <span>খবর</span>
+          </button>
+          <button
+            type="button"
+            className={`ma-tab-btn ${activeTab === "analytics" ? "ma-tab-btn-active" : ""}`}
+            onClick={() => setActiveTab("analytics")}
+          >
+            <AnalyticsIcon />
+            <span>পরিসংখ্যান</span>
           </button>
           <button
             type="button"
@@ -442,6 +615,7 @@ export const MobileAdminApp: React.FC = () => {
         <StoryEditorSheet
           article={editingArticle}
           categories={activeCategories}
+          siteUrl={settings?.site_url}
           onClose={() => setEditorOpen(false)}
           onSaved={async (msg) => {
             await loadAllData();

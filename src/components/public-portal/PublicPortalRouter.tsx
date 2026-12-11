@@ -1,19 +1,24 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import "../../styles/public-portal.css";
 import {
+  ArticleLookupStatus,
+  DEFAULT_SETTINGS,
+  extractArticleIdFromInput,
   getDhakaTodayIso,
   loadPublicPortalSnapshot,
-  loadSinglePublicArticle,
+  loadSinglePublicArticleDetailed,
   PublicArticle,
   PublicPortalSnapshot,
 } from "../../lib/publicPortalData";
 import { ArticleDetailView } from "./ArticleDetailView";
 import { EPaperPageView } from "./EPaperPageView";
+import { GoogleAnalyticsTracker } from "./GoogleAnalyticsTracker";
 import { PortalLayout } from "./PortalLayout";
 import { PublicHomeView } from "./PublicHomeView";
 
 interface ParsedLocation {
   pathname: string;
+  fullPath: string;
   category: string;
   query: string;
   epaperDate: string;
@@ -23,19 +28,37 @@ interface ParsedLocation {
 function parseBrowserLocation(): ParsedLocation {
   const url = new URL(window.location.href);
   const pathname = url.pathname;
+  const fullPath = `${url.pathname}${url.search}`;
   const category = url.searchParams.get("c")?.trim() || "";
   const query = url.searchParams.get("q")?.trim() || "";
   const epaperDate = url.searchParams.get("d")?.trim() || getDhakaTodayIso();
-  const newsMatch = pathname.match(/^\/news\/([^/]+)\/?$/);
-  const articleId = newsMatch ? decodeURIComponent(newsMatch[1]) : null;
-  return { pathname, category, query, epaperDate, articleId };
+
+  let articleId: string | null = null;
+  const newsMatch = pathname.match(/^\/(?:news|article)\/(.+)$/);
+  if (newsMatch && newsMatch[1]) {
+    articleId = extractArticleIdFromInput(newsMatch[1]);
+  } else {
+    const queryArticleId =
+      url.searchParams.get("id") ||
+      url.searchParams.get("p") ||
+      url.searchParams.get("news");
+    if (queryArticleId) {
+      articleId = extractArticleIdFromInput(queryArticleId);
+    }
+  }
+
+  return { pathname, fullPath, category, query, epaperDate, articleId };
 }
 
 export const PublicPortalRouter: React.FC = () => {
   const [loc, setLoc] = useState<ParsedLocation>(() => parseBrowserLocation());
   const [snapshot, setSnapshot] = useState<PublicPortalSnapshot | null>(null);
   const [detailArticle, setDetailArticle] = useState<PublicArticle | null>(null);
-  const [detailLoading, setDetailLoading] = useState(false);
+  const [detailStatus, setDetailStatus] = useState<ArticleLookupStatus>("found");
+  const [detailLoading, setDetailLoading] = useState<boolean>(() =>
+    Boolean(parseBrowserLocation().articleId)
+  );
+  const [retryCounter, setRetryCounter] = useState(0);
 
   const refreshSnapshot = useCallback(async () => {
     const next = await loadPublicPortalSnapshot();
@@ -58,42 +81,67 @@ export const PublicPortalRouter: React.FC = () => {
   useEffect(() => {
     if (!loc.articleId) {
       setDetailArticle(null);
+      setDetailStatus("found");
       setDetailLoading(false);
-      document.title = "দৈনিক ফটিকছড়ি প্রবাহ — Dainik Fatickchari Probaho";
+      document.title = loc.pathname.startsWith("/epaper")
+        ? "ই-পেপার — দৈনিক ফটিকছড়ি প্রবাহ"
+        : loc.category
+        ? `${loc.category} — দৈনিক ফটিকছড়ি প্রবাহ`
+        : "দৈনিক ফটিকছড়ি প্রবাহ — Dainik Fatickchari Probaho";
       return;
     }
 
     const fromSnapshot = snapshot?.articles.find((a) => a.id === loc.articleId);
     if (fromSnapshot) {
       setDetailArticle(fromSnapshot);
+      setDetailStatus("found");
       setDetailLoading(false);
       return;
     }
 
     let cancelled = false;
+    setDetailArticle(null);
     setDetailLoading(true);
-    loadSinglePublicArticle(loc.articleId)
-      .then((loaded) => {
+    loadSinglePublicArticleDetailed(loc.articleId)
+      .then((res) => {
         if (!cancelled) {
-          setDetailArticle(loaded);
+          setDetailArticle(res.article);
+          setDetailStatus(res.status);
           setDetailLoading(false);
         }
       })
       .catch(() => {
         if (!cancelled) {
           setDetailArticle(null);
+          setDetailStatus("db_error");
           setDetailLoading(false);
         }
       });
     return () => {
       cancelled = true;
     };
-  }, [loc.articleId, snapshot]);
+  }, [loc.articleId, loc.pathname, loc.category, snapshot, retryCounter]);
 
   const navigate = useCallback((href: string) => {
-    if (href.startsWith("http://") || href.startsWith("https://")) {
-      window.open(href, "_blank", "noopener,noreferrer");
+    if (href.startsWith("mailto:") || href.startsWith("tel:")) {
+      window.location.href = href;
       return;
+    }
+    if (href.startsWith("http://") || href.startsWith("https://")) {
+      try {
+        const parsed = new URL(href);
+        if (parsed.origin !== window.location.origin) {
+          window.open(href, "_blank", "noopener,noreferrer");
+          return;
+        }
+        window.history.pushState({}, "", `${parsed.pathname}${parsed.search}`);
+        setLoc(parseBrowserLocation());
+        window.scrollTo({ top: 0 });
+        return;
+      } catch {
+        window.open(href, "_blank", "noopener,noreferrer");
+        return;
+      }
     }
     const targetUrl = new URL(href, window.location.origin);
     window.history.pushState({}, "", `${targetUrl.pathname}${targetUrl.search}`);
@@ -109,7 +157,16 @@ export const PublicPortalRouter: React.FC = () => {
     return "প্রচ্ছদ";
   }, [loc.pathname, loc.category, loc.query, detailArticle]);
 
-  if (!snapshot) {
+  const effectiveSettings = snapshot?.settings || DEFAULT_SETTINGS;
+  const pageTitle = detailArticle
+    ? `${detailArticle.title} — দৈনিক ফটিকছড়ি প্রবাহ`
+    : loc.pathname.startsWith("/epaper")
+    ? "ই-পেপার — দৈনিক ফটিকছড়ি প্রবাহ"
+    : loc.category
+    ? `${loc.category} — দৈনিক ফটিকছড়ি প্রবাহ`
+    : "দৈনিক ফটিকছড়ি প্রবাহ — Dainik Fatickchari Probaho";
+
+  if (!snapshot && !loc.articleId) {
     return (
       <div className="fp-portal">
         <header className="fp-header">
@@ -125,37 +182,85 @@ export const PublicPortalRouter: React.FC = () => {
             <div />
           </div>
         </header>
+        <main className="fp-wrap fp-main">
+          <div className="fp-empty-state">সংবাদ লোড হচ্ছে...</div>
+        </main>
       </div>
     );
   }
 
   return (
     <PortalLayout
-      settings={snapshot.settings}
+      settings={effectiveSettings}
       activeNav={activeNav}
       initialQuery={loc.query}
       onNavigate={navigate}
     >
+      <GoogleAnalyticsTracker
+        measurementId={effectiveSettings.ga_measurement_id}
+        pagePath={loc.fullPath}
+        pageTitle={pageTitle}
+        article={
+          detailArticle
+            ? {
+                id: detailArticle.id,
+                title: detailArticle.title,
+                category: detailArticle.category,
+              }
+            : null
+        }
+      />
+
       {loc.pathname.startsWith("/epaper") ? (
         <EPaperPageView
-          articles={snapshot.articles}
+          articles={snapshot?.articles || []}
           selectedDate={loc.epaperDate}
-          settings={snapshot.settings}
+          settings={effectiveSettings}
           onNavigate={navigate}
         />
       ) : loc.articleId ? (
-        detailLoading ? (
+        detailLoading && !detailArticle ? (
           <main className="fp-wrap fp-main">
             <div className="fp-empty-state">সংবাদ লোড হচ্ছে...</div>
           </main>
         ) : detailArticle ? (
           <ArticleDetailView
             article={detailArticle}
-            relatedArticles={snapshot.articles.filter((a) => a.id !== detailArticle.id)}
-            allArticles={snapshot.articles}
-            articleAd={snapshot.ads.article}
+            relatedArticles={(snapshot?.articles || []).filter(
+              (a) => a.id !== detailArticle.id
+            )}
+            allArticles={snapshot?.articles || []}
+            articleAd={snapshot?.ads.article}
+            siteUrl={effectiveSettings.site_url}
             onNavigate={navigate}
           />
+        ) : detailStatus === "db_error" || detailStatus === "not_configured" ? (
+          <main className="fp-wrap fp-main">
+            <div className="fp-empty-state">
+              <p className="fp-empty-title">
+                সংযোগ সমস্যার কারণে সংবাদটি লোড করা যায়নি। অনুগ্রহ করে আবার চেষ্টা করুন।
+              </p>
+              <div className="fp-empty-actions">
+                <button
+                  type="button"
+                  onClick={() => setRetryCounter((n) => n + 1)}
+                  className="fp-empty-back-btn"
+                >
+                  পুনরায় চেষ্টা করুন
+                </button>
+                <a
+                  href="/"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    navigate("/");
+                  }}
+                  className="fp-empty-back-btn fp-empty-back-btn--outline"
+                >
+                  প্রচ্ছদে ফিরে যান
+                </a>
+              </div>
+            </div>
+          </main>
         ) : (
           <main className="fp-wrap fp-main">
             <div className="fp-empty-state">
@@ -173,14 +278,15 @@ export const PublicPortalRouter: React.FC = () => {
             </div>
           </main>
         )
-      ) : (
+      ) : snapshot ? (
         <PublicHomeView
           snapshot={snapshot}
           categoryFilter={loc.category}
           searchQuery={loc.query}
           onNavigate={navigate}
+          onRetry={refreshSnapshot}
         />
-      )}
+      ) : null}
     </PortalLayout>
   );
 };
