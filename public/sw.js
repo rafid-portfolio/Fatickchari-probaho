@@ -1,4 +1,4 @@
-const CACHE_NAME = "probaho-admin-v1";
+const CACHE_NAME = "probaho-admin-v3";
 const PRECACHE_URLS = [
   "/admin",
   "/admin-manifest.webmanifest",

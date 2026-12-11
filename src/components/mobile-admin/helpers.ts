@@ -188,6 +188,8 @@ export async function uploadImageToMediaBucket(
   return data.publicUrl;
 }
 
+export const DEFAULT_PUBLIC_SITE_URL = "https://probaho-news.vercel.app";
+
 export function normalizeSiteBaseUrl(siteUrl?: string | null): string {
   const raw = String(siteUrl || "").trim();
   if (raw) {
@@ -195,16 +197,20 @@ export function normalizeSiteBaseUrl(siteUrl?: string | null): string {
     try {
       const parsed = new URL(candidate);
       if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+        if (
+          parsed.hostname === "localhost" ||
+          parsed.hostname === "127.0.0.1" ||
+          parsed.hostname.endsWith(".run.app")
+        ) {
+          return DEFAULT_PUBLIC_SITE_URL;
+        }
         return `${parsed.origin}${parsed.pathname}`.replace(/\/+$/, "");
       }
     } catch {
-      // Fallback to window origin
+      // Fallback to production URL
     }
   }
-  if (typeof window !== "undefined") {
-    return window.location.origin;
-  }
-  return "";
+  return DEFAULT_PUBLIC_SITE_URL;
 }
 
 export function buildArticlePermalink(articleId: string, siteUrl?: string | null): string {

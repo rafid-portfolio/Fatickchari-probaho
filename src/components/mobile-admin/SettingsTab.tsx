@@ -1,6 +1,10 @@
 import React, { useEffect, useState } from "react";
 import { AdminSettings, supabase } from "../../lib/supabaseClient";
-import { ADMIN_CATEGORIES, parseAdminCategories } from "./helpers";
+import {
+  ADMIN_CATEGORIES,
+  DEFAULT_PUBLIC_SITE_URL,
+  parseAdminCategories,
+} from "./helpers";
 
 interface SettingsTabProps {
   settings: AdminSettings | null;
@@ -26,7 +30,9 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   const [phone, setPhone] = useState(settings?.phone || "");
   const [whatsapp, setWhatsapp] = useState(settings?.whatsapp || settings?.phone || "");
   const [facebook, setFacebook] = useState(settings?.facebook || "");
-  const [siteUrl, setSiteUrl] = useState(settings?.site_url || "");
+  const [siteUrl, setSiteUrl] = useState(
+    settings?.site_url || DEFAULT_PUBLIC_SITE_URL
+  );
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -40,7 +46,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
     setPhone(settings?.phone || "");
     setWhatsapp(settings?.whatsapp || settings?.phone || "");
     setFacebook(settings?.facebook || "");
-    setSiteUrl(settings?.site_url || "");
+    setSiteUrl(settings?.site_url || DEFAULT_PUBLIC_SITE_URL);
   }, [settings]);
 
   const handleAddCategory = () => {

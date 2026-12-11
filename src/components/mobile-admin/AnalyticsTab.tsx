@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { User } from "firebase/auth";
 import {
   AdminArticle,
@@ -34,6 +34,7 @@ import {
   ANALYTICS_MIGRATION_SQL,
   buildArticlePermalink,
   copyTextToClipboard,
+  DEFAULT_PUBLIC_SITE_URL,
   formatShortDayBn,
   getDhakaTodayKey,
   isValidGaMeasurementId,
@@ -41,6 +42,8 @@ import {
   shareArticleWithOneClick,
   toBanglaDigits,
 } from "./helpers";
+
+const DEFAULT_TAG_ID = "GTM-P99CKMGB";
 
 interface AnalyticsTabProps {
   articles: AdminArticle[];
@@ -60,6 +63,18 @@ function formatDurationBn(totalSeconds: number): string {
   return `${toBanglaDigits(mins)} মি. ${toBanglaDigits(rem)} সে.`;
 }
 
+function pickBestProperty(list: Ga4PropertySummary[], preferredId: string): Ga4PropertySummary | null {
+  if (list.length === 0) return null;
+  if (preferredId) {
+    const exact = list.find((p) => p.propertyId === preferredId);
+    if (exact) return exact;
+  }
+  const byName = list.find((p) =>
+    /probaho|প্রবাহ|fatickchari|ফটিকছড়ি/i.test(`${p.displayName} ${p.accountName}`)
+  );
+  return byName || list[0];
+}
+
 export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
   articles,
   dailyStats,
@@ -69,13 +84,16 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
   onRefresh,
   onToast,
 }) => {
-  const [gaId, setGaId] = useState(settings?.ga_measurement_id || "");
+  const [gaId, setGaId] = useState(settings?.ga_measurement_id || DEFAULT_TAG_ID);
   const [propertyId, setPropertyId] = useState(settings?.ga_property_id || "");
-  const [siteUrl, setSiteUrl] = useState(settings?.site_url || "");
+  const [siteUrl, setSiteUrl] = useState(
+    settings?.site_url || DEFAULT_PUBLIC_SITE_URL
+  );
   const [saving, setSaving] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [showSql, setShowSql] = useState(false);
+  const [showManualForm, setShowManualForm] = useState(false);
 
   // Google Analytics OAuth + Live Data API State
   const [gaUser, setGaUser] = useState<User | null>(null);
@@ -90,11 +108,12 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
   const [gaReportLoading, setGaReportLoading] = useState(false);
   const [gaError, setGaError] = useState<string | null>(null);
   const [gaApiDisabled, setGaApiDisabled] = useState(false);
+  const autoFetchTriggeredRef = useRef(false);
 
   useEffect(() => {
-    setGaId(settings?.ga_measurement_id || "");
+    setGaId(settings?.ga_measurement_id || DEFAULT_TAG_ID);
     setPropertyId(settings?.ga_property_id || "");
-    setSiteUrl(settings?.site_url || "");
+    setSiteUrl(settings?.site_url || DEFAULT_PUBLIC_SITE_URL);
   }, [settings]);
 
   useEffect(() => {
@@ -112,8 +131,12 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
     return () => unsubscribe();
   }, []);
 
-  const savedGaId = (settings?.ga_measurement_id || "").trim().toUpperCase();
-  const isGaConnected = isValidGaMeasurementId(savedGaId);
+  const effectiveTagId = (settings?.ga_measurement_id || gaId || DEFAULT_TAG_ID)
+    .trim()
+    .toUpperCase();
+  const isTagSavedInDb = Boolean(
+    settings?.ga_measurement_id && isValidGaMeasurementId(settings.ga_measurement_id)
+  );
   const cleanPropId = cleanGa4PropertyId(propertyId || settings?.ga_property_id);
   const gaDashboardHref = cleanPropId
     ? `https://analytics.google.com/analytics/web/#/p${cleanPropId}/reports/intelligenthome`
@@ -123,6 +146,10 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
   const persistGaConfigToSupabase = useCallback(
     async (nextGaId: string, nextPropId: string, nextSiteUrl: string) => {
       if (!supabase) return false;
+      const finalGa = (nextGaId || DEFAULT_TAG_ID).trim().toUpperCase();
+      const finalSite = (nextSiteUrl || DEFAULT_PUBLIC_SITE_URL)
+        .trim()
+        .replace(/\/+$/, "");
       const payload = {
         id: "default",
         ticker: settings?.ticker || "",
@@ -135,9 +162,9 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
         phone: settings?.phone || "",
         whatsapp: settings?.whatsapp || "",
         facebook: settings?.facebook || "",
-        ga_measurement_id: nextGaId.trim().toUpperCase(),
+        ga_measurement_id: finalGa,
         ga_property_id: cleanGa4PropertyId(nextPropId),
-        site_url: nextSiteUrl.trim().replace(/\/+$/, ""),
+        site_url: finalSite,
       };
 
       const { error } = await supabase
@@ -155,6 +182,31 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
           onToast("প্রথমে সুপাবেজে নিচের SQL কোডটি একবার রান করুন");
           return false;
         }
+        if (
+          msg.includes("categories") ||
+          msg.includes("whatsapp") ||
+          msg.includes("trending")
+        ) {
+          const minimalPayload = {
+            id: "default",
+            ticker: settings?.ticker || "",
+            about: settings?.about || "",
+            editor: settings?.editor || "",
+            address: settings?.address || "",
+            email: settings?.email || "",
+            phone: settings?.phone || "",
+            facebook: settings?.facebook || "",
+            ga_measurement_id: finalGa,
+            ga_property_id: cleanGa4PropertyId(nextPropId),
+            site_url: finalSite,
+          };
+          const retry = await supabase
+            .from("settings")
+            .upsert(minimalPayload, { onConflict: "id" });
+          if (retry.error) throw new Error(retry.error.message);
+          await onSaved();
+          return true;
+        }
         throw new Error(msg);
       }
 
@@ -165,7 +217,7 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
   );
 
   const loadGaPropertiesAndReport = useCallback(
-    async (token: string, preferredPropId: string, days: 7 | 30) => {
+    async (token: string, preferredPropId: string, days: 7 | 30, autoPersist = false) => {
       setGaError(null);
       setGaApiDisabled(false);
       setGaPropsLoading(true);
@@ -174,9 +226,25 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
       try {
         const list = await fetchGa4AccountSummaries(token);
         setGaProperties(list);
-        if (!activePropId && list.length > 0) {
-          activePropId = list[0].propertyId;
+        const picked = pickBestProperty(list, activePropId);
+        if (picked) {
+          const switched = picked.propertyId !== activePropId;
+          activePropId = picked.propertyId;
           setPropertyId(activePropId);
+
+          if (autoPersist || switched || !settings?.ga_property_id) {
+            const detectedGId = await fetchGa4MeasurementIdForProperty(token, activePropId);
+            const nextTag =
+              detectedGId && isValidGaMeasurementId(detectedGId)
+                ? detectedGId
+                : settings?.ga_measurement_id || DEFAULT_TAG_ID;
+            setGaId(nextTag);
+            await persistGaConfigToSupabase(
+              nextTag,
+              activePropId,
+              settings?.site_url || DEFAULT_PUBLIC_SITE_URL
+            ).catch(() => false);
+          }
         }
       } catch (err) {
         if (err instanceof Ga4ApiError) {
@@ -214,7 +282,7 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
         setGaReportLoading(false);
       }
     },
-    []
+    [persistGaConfigToSupabase, settings?.ga_measurement_id, settings?.ga_property_id, settings?.site_url]
   );
 
   const handleGoogleSignIn = async () => {
@@ -224,13 +292,15 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
     try {
       const res = await googleAnalyticsSignIn();
       if (res) {
+        autoFetchTriggeredRef.current = true;
         setGaUser(res.user);
         setGaToken(res.accessToken);
-        onToast("Google অ্যাকাউন্ট সংযুক্ত হয়েছে");
+        onToast("Google সংযুক্ত হয়েছে — স্বয়ংক্রিয়ভাবে সেটআপ হচ্ছে...");
         await loadGaPropertiesAndReport(
           res.accessToken,
           propertyId || settings?.ga_property_id || "",
-          gaRangeDays
+          gaRangeDays,
+          true
         );
       }
     } catch (err) {
@@ -247,6 +317,7 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
 
   const handleGoogleSignOut = async () => {
     await googleAnalyticsSignOut();
+    autoFetchTriggeredRef.current = false;
     setGaToken(null);
     setGaUser(null);
     setGaProperties([]);
@@ -272,17 +343,15 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
       const nextGaId =
         detectedMeasurementId && isValidGaMeasurementId(detectedMeasurementId)
           ? detectedMeasurementId
-          : gaId;
-      if (detectedMeasurementId && !gaId) {
-        setGaId(detectedMeasurementId);
-      }
+          : gaId || DEFAULT_TAG_ID;
+      setGaId(nextGaId);
 
       const [report] = await Promise.all([
         fetchGa4FullReport(gaToken, clean, gaRangeDays),
         persistGaConfigToSupabase(nextGaId, clean, siteUrl).catch(() => false),
       ]);
       setGaReport(report);
-      onToast("GA4 Property সংযুক্ত ও রিপোর্ট আপডেট হয়েছে");
+      onToast("GA4 Property স্বয়ংক্রিয়ভাবে সংযুক্ত হয়েছে");
     } catch (err) {
       if (err instanceof Ga4ApiError) {
         if (err.isUnauthorized) {
@@ -296,6 +365,24 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
       }
     } finally {
       setGaReportLoading(false);
+    }
+  };
+
+  const handleOneClickSaveDefaults = async () => {
+    setSaving(true);
+    try {
+      const ok = await persistGaConfigToSupabase(
+        gaId || DEFAULT_TAG_ID,
+        cleanPropId,
+        siteUrl || DEFAULT_PUBLIC_SITE_URL
+      );
+      if (ok) {
+        onToast("ওয়েবসাইট লিংক ও GTM ট্যাগ স্বয়ংক্রিয়ভাবে সংরক্ষিত হয়েছে");
+      }
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : "সংরক্ষণ ব্যর্থ হয়েছে");
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -322,10 +409,28 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
   };
 
   useEffect(() => {
-    if (gaToken && cleanPropId && !gaReport && !gaReportLoading) {
+    if (
+      gaToken &&
+      cleanPropId &&
+      !gaReport &&
+      !gaReportLoading &&
+      !gaPropsLoading &&
+      !gaError &&
+      !autoFetchTriggeredRef.current
+    ) {
+      autoFetchTriggeredRef.current = true;
       loadGaPropertiesAndReport(gaToken, cleanPropId, gaRangeDays);
     }
-  }, [gaToken, cleanPropId, gaReport, gaReportLoading, gaRangeDays, loadGaPropertiesAndReport]);
+  }, [
+    gaToken,
+    cleanPropId,
+    gaReport,
+    gaReportLoading,
+    gaPropsLoading,
+    gaError,
+    gaRangeDays,
+    loadGaPropertiesAndReport,
+  ]);
 
   const summary = useMemo(() => {
     const published = articles.filter((a) => a.status === "published");
@@ -388,9 +493,11 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
     e.preventDefault();
     if (!supabase) return;
 
-    const cleanGa = gaId.trim().toUpperCase();
+    const cleanGa = (gaId || DEFAULT_TAG_ID).trim().toUpperCase();
     const cleanProp = propertyId.replace(/\D/g, "").trim();
-    const cleanSite = siteUrl.trim().replace(/\/+$/, "");
+    const cleanSite = (siteUrl || DEFAULT_PUBLIC_SITE_URL)
+      .trim()
+      .replace(/\/+$/, "");
 
     if (cleanGa && !isValidGaMeasurementId(cleanGa)) {
       onToast("সঠিক Google Analytics / Tag ID দিন (যেমন: G-XXXXXXXXXX বা GTM-XXXXXXXX)");
@@ -401,11 +508,8 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
     try {
       const ok = await persistGaConfigToSupabase(cleanGa, cleanProp, cleanSite);
       if (ok) {
-        onToast(
-          cleanGa
-            ? `Google Analytics (${cleanGa}) সংযুক্ত হয়েছে`
-            : "অ্যানালিটিক্স সেটিংস সংরক্ষিত হয়েছে"
-        );
+        setShowManualForm(false);
+        onToast(`Google Analytics (${cleanGa}) সংযুক্ত হয়েছে`);
       }
     } catch (err) {
       onToast(err instanceof Error ? err.message : "সংযোগ সংরক্ষণ ব্যর্থ হয়েছে");
@@ -464,13 +568,13 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
 
   return (
     <div className="ma-stack">
-      {/* 1. Direct Google Account OAuth Integration for Live GA4 Reports */}
+      {/* 1. Zero-Config Google Account Sign-In & Auto Setup */}
       <section className="ma-card">
         <div className="ma-ga-header">
           <div>
-            <h2 className="ma-section-title">Google Analytics লাইভ ইন্টিগ্রেশন</h2>
+            <h2 className="ma-section-title">Google Analytics সহজ সেটআপ</h2>
             <p className="ma-muted-note">
-              আপনার Google অ্যাকাউন্ট দিয়ে যুক্ত হলে এখান থেকেই রিয়েল-টাইম ভিজিটর, পেজভিউ ও জনপ্রিয় খবরের লাইভ GA4 রিপোর্ট দেখতে পারবেন।
+              আলাদা কোনো কোড বা আইডি লিখতে হবে না। নিচের Google বাটনে একবার লগইন করলেই সব তথ্য নিজে থেকেই সেট হয়ে লাইভ রিপোর্ট দেখাবে।
             </p>
           </div>
           <span
@@ -478,9 +582,40 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
               gaToken ? "ma-badge-published" : "ma-badge-draft"
             }`}
           >
-            {gaToken ? "লাইভ যুক্ত" : "লগইন প্রয়োজন"}
+            {gaToken ? "লাইভ যুক্ত" : "১ ক্লিকে যুক্ত"}
           </span>
         </div>
+
+        {/* Ready-made Domain & GTM Tag Summary */}
+        <div className="ma-auto-summary">
+          <div className="ma-auto-row">
+            <span className="ma-auto-k">ওয়েবসাইট:</span>
+            <span className="ma-auto-v">{settings?.site_url || DEFAULT_PUBLIC_SITE_URL}</span>
+          </div>
+          <div className="ma-auto-row">
+            <span className="ma-auto-k">সক্রিয় ট্যাগ:</span>
+            <span className="ma-auto-v">{effectiveTagId}</span>
+          </div>
+          {cleanPropId && (
+            <div className="ma-auto-row">
+              <span className="ma-auto-k">GA4 Property:</span>
+              <span className="ma-auto-v">{cleanPropId}</span>
+            </div>
+          )}
+        </div>
+
+        {!isTagSavedInDb && !gaToken && (
+          <button
+            type="button"
+            className="ma-btn-secondary ma-auto-save-btn"
+            onClick={handleOneClickSaveDefaults}
+            disabled={saving}
+          >
+            {saving
+              ? "সংরক্ষণ হচ্ছে..."
+              : `প্রস্তুত সেটিংস সেভ করুন (${DEFAULT_TAG_ID})`}
+          </button>
+        )}
 
         {!isGoogleAnalyticsAuthConfigured() ? (
           <p className="ma-muted-note">
@@ -523,7 +658,7 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
                   </svg>
                 </div>
                 <span className="gsi-material-button-contents">
-                  {gaAuthLoading ? "সংযুক্ত হচ্ছে..." : "Sign in with Google"}
+                  {gaAuthLoading ? "অটো-সেটআপ হচ্ছে..." : "Sign in with Google"}
                 </span>
               </div>
             </button>
@@ -549,11 +684,11 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
             </div>
 
             {gaPropsLoading ? (
-              <p className="ma-muted-note">GA4 Property তালিকা লোড হচ্ছে...</p>
+              <p className="ma-muted-note">আপনার প্রপার্টি খোঁজা হচ্ছে...</p>
             ) : gaProperties.length > 0 ? (
               <div className="ma-field ma-ga-prop-field">
                 <label htmlFor="ga-property-select" className="ma-label">
-                  আপনার GA4 Property নির্বাচন করুন
+                  আপনার ওয়েবসাইট / GA4 Property
                 </label>
                 <select
                   id="ga-property-select"
@@ -564,7 +699,7 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
                   <option value="">প্রপার্টি বেছে নিন...</option>
                   {gaProperties.map((prop) => (
                     <option key={prop.propertyId} value={prop.propertyId}>
-                      {prop.displayName} ({prop.accountName} · ID: {prop.propertyId})
+                      {prop.displayName} ({prop.accountName})
                     </option>
                   ))}
                 </select>
@@ -613,7 +748,7 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
                   rel="noopener noreferrer"
                   className="ma-cat-reset-btn"
                 >
-                  Analytics Data API চালু করুন ↗
+                  ১. Analytics Data API চালু করুন ↗
                 </a>
                 <a
                   href={`https://console.cloud.google.com/apis/library/analyticsadmin.googleapis.com?project=${encodeURIComponent(firebaseProjectId)}`}
@@ -621,11 +756,82 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
                   rel="noopener noreferrer"
                   className="ma-cat-reset-btn"
                 >
-                  Analytics Admin API চালু করুন ↗
+                  ২. Analytics Admin API চালু করুন ↗
                 </a>
               </div>
             )}
           </div>
+        )}
+
+        <div className="ma-manual-toggle-row">
+          <button
+            type="button"
+            className="ma-link-btn ma-manual-toggle-btn"
+            onClick={() => setShowManualForm((prev) => !prev)}
+          >
+            {showManualForm
+              ? "ম্যানুয়াল সেটিংস লুকান ▲"
+              : "অ্যাডভান্সড / ম্যানুয়াল আইডি পরিবর্তন করুন ▼"}
+          </button>
+          <a
+            href={gaDashboardHref}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="ma-link-btn ma-manual-toggle-btn"
+          >
+            GA4 খুলুন <ExternalLinkIcon />
+          </a>
+        </div>
+
+        {showManualForm && (
+          <form onSubmit={handleSaveGaSettings} className="ma-ga-form ma-manual-form-divider">
+            <div className="ma-field">
+              <label htmlFor="ga-measurement-id" className="ma-label">
+                GA4 Measurement ID / GTM Tag ID
+              </label>
+              <input
+                id="ga-measurement-id"
+                type="text"
+                className="ma-input ma-mono-input"
+                placeholder="GTM-P99CKMGB বা G-XXXXXXXXXX"
+                value={gaId}
+                onChange={(e) => setGaId(e.target.value)}
+              />
+            </div>
+
+            <div className="ma-field">
+              <label htmlFor="ga-property-id" className="ma-label">
+                GA4 Property ID (ঐচ্ছিক)
+              </label>
+              <input
+                id="ga-property-id"
+                type="text"
+                inputMode="numeric"
+                className="ma-input ma-mono-input"
+                placeholder="অটোমেটিক চলে আসবে"
+                value={propertyId}
+                onChange={(e) => setPropertyId(e.target.value)}
+              />
+            </div>
+
+            <div className="ma-field">
+              <label htmlFor="analytics-site-url" className="ma-label">
+                মূল ওয়েবসাইটের ডোমেইন / লিংক
+              </label>
+              <input
+                id="analytics-site-url"
+                type="url"
+                className="ma-input"
+                placeholder={DEFAULT_PUBLIC_SITE_URL}
+                value={siteUrl}
+                onChange={(e) => setSiteUrl(e.target.value)}
+              />
+            </div>
+
+            <button type="submit" className="ma-btn-primary" disabled={saving}>
+              {saving ? "সংরক্ষণ হচ্ছে..." : "সংযোগ সংরক্ষণ করুন"}
+            </button>
+          </form>
         )}
       </section>
 
@@ -736,92 +942,7 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
         </>
       )}
 
-      {/* 2. GA4 Measurement ID & Property Config Form */}
-      <section className="ma-card">
-        <div className="ma-ga-header">
-          <div>
-            <h2 className="ma-section-title">Google Analytics (GA4) ট্র্যাকিং কোড</h2>
-            <p className="ma-muted-note">
-              সংযুক্ত করলে ওয়েবসাইটের প্রতিটি পাতা ও খবরের লাইভ পাঠক ও ভিউ গুগল অ্যানালিটিক্সে যুক্ত হবে।
-            </p>
-          </div>
-          <span
-            className={`ma-badge ${
-              isGaConnected ? "ma-badge-published" : "ma-badge-draft"
-            }`}
-          >
-            {isGaConnected ? "সংযুক্ত" : "সংযুক্ত নয়"}
-          </span>
-        </div>
-
-        <form onSubmit={handleSaveGaSettings} className="ma-ga-form">
-          <div className="ma-field">
-            <label htmlFor="ga-measurement-id" className="ma-label">
-              GA4 Measurement ID / GTM Tag ID
-            </label>
-            <input
-              id="ga-measurement-id"
-              type="text"
-              className="ma-input ma-mono-input"
-              placeholder="G-XXXXXXXXXX অথবা GTM-P99CKMGB"
-              value={gaId}
-              onChange={(e) => setGaId(e.target.value)}
-            />
-          </div>
-
-          <div className="ma-field">
-            <label htmlFor="ga-property-id" className="ma-label">
-              GA4 Property ID (ড্যাশবোর্ড ও লাইভ রিপোর্টের জন্য)
-            </label>
-            <input
-              id="ga-property-id"
-              type="text"
-              inputMode="numeric"
-              className="ma-input ma-mono-input"
-              placeholder="যেমন: 458123456"
-              value={propertyId}
-              onChange={(e) => setPropertyId(e.target.value)}
-            />
-          </div>
-
-          <div className="ma-field">
-            <label htmlFor="analytics-site-url" className="ma-label">
-              মূল ওয়েবসাইটের ডোমেইন / লিংক (শেয়ারের পার্মালিংকের জন্য)
-            </label>
-            <input
-              id="analytics-site-url"
-              type="url"
-              className="ma-input"
-              placeholder={
-                typeof window !== "undefined"
-                  ? window.location.origin
-                  : "https://probaho-news.vercel.app"
-              }
-              value={siteUrl}
-              onChange={(e) => setSiteUrl(e.target.value)}
-            />
-          </div>
-
-          <div className="ma-ga-btn-row">
-            <button type="submit" className="ma-btn-primary" disabled={saving}>
-              {saving ? "সংরক্ষণ হচ্ছে..." : "সংযোগ সংরক্ষণ করুন"}
-            </button>
-            {isGaConnected && (
-              <a
-                href={gaDashboardHref}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="ma-btn-secondary ma-ga-open-btn"
-              >
-                <span>GA4 ড্যাশবোর্ড খুলুন</span>
-                <ExternalLinkIcon />
-              </a>
-            )}
-          </div>
-        </form>
-      </section>
-
-      {/* 3. Supabase Internal Reader & View Summary */}
+      {/* 2. Supabase Internal Reader & View Summary (Always works automatically without login) */}
       <div className="ma-section-header">
         <h2 className="ma-section-title">পোর্টাল পাঠক ও ভিউ পরিসংখ্যান</h2>
         <button
@@ -885,7 +1006,7 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
         </section>
       )}
 
-      {/* 4. Last 7 Days Daily Views & Readers */}
+      {/* 3. Last 7 Days Daily Views & Readers */}
       {summary.recent7.length > 0 && (
         <section className="ma-card">
           <h3 className="ma-ad-title">গত ৭ দিনের পাঠক ও ভিউ</h3>
@@ -913,7 +1034,7 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
         </section>
       )}
 
-      {/* 5. Top Viewed Stories with 1-click Copy & Share */}
+      {/* 4. Top Viewed Stories with 1-click Copy & Share */}
       <section className="ma-card">
         <div className="ma-ga-header">
           <h3 className="ma-ad-title">সর্বাধিক পঠিত সংবাদ</h3>
@@ -972,7 +1093,7 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
         )}
       </section>
 
-      {/* 6. Category Breakdown */}
+      {/* 5. Category Breakdown */}
       {summary.categories.length > 0 && (
         <section className="ma-card">
           <h3 className="ma-ad-title">বিভাগভিত্তিক ভিউ</h3>
