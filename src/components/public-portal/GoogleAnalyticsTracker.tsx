@@ -9,6 +9,8 @@ declare global {
   }
 }
 
+export const DEFAULT_GTM_ID = "GTM-P99CKMGB";
+
 interface GoogleAnalyticsTrackerProps {
   measurementId?: string;
   pagePath: string;
@@ -43,7 +45,9 @@ function resolveEnvGaId(): string {
 }
 
 function isValidGaId(id: string): boolean {
-  return /^(G-[A-Z0-9]{4,}|GT-[A-Z0-9]{4,}|UA-\d+-\d+)$/i.test(id.trim());
+  return /^(G-[A-Z0-9]{4,}|GT-[A-Z0-9]{4,}|GTM-[A-Z0-9]{4,}|UA-\d+-\d+)$/i.test(
+    id.trim()
+  );
 }
 
 export const GoogleAnalyticsTracker: React.FC<GoogleAnalyticsTrackerProps> = ({
@@ -52,7 +56,8 @@ export const GoogleAnalyticsTracker: React.FC<GoogleAnalyticsTrackerProps> = ({
   pageTitle,
   article,
 }) => {
-  const effectiveGaId = (measurementId || resolveEnvGaId() || "").trim().toUpperCase();
+  const configuredId = (measurementId || resolveEnvGaId() || "").trim().toUpperCase();
+  const effectiveTagId = isValidGaId(configuredId) ? configuredId : DEFAULT_GTM_ID;
 
   // Record site-level visit when on homepage, category, or e-paper (articles record via trackArticleReadAnalytics)
   useEffect(() => {
@@ -60,9 +65,9 @@ export const GoogleAnalyticsTracker: React.FC<GoogleAnalyticsTrackerProps> = ({
     trackSiteVisitAnalytics(pagePath || "/");
   }, [pagePath, article?.id]);
 
-  // Inject and dispatch real Google Analytics 4 (gtag.js)
+  // Dispatch pageviews & article events to GTM (GTM-P99CKMGB) and/or GA4 (gtag.js)
   useEffect(() => {
-    if (!effectiveGaId || !isValidGaId(effectiveGaId)) return;
+    if (!effectiveTagId || !isValidGaId(effectiveTagId)) return;
     if (typeof window === "undefined" || typeof document === "undefined") return;
 
     window.dataLayer = window.dataLayer || [];
@@ -73,32 +78,61 @@ export const GoogleAnalyticsTracker: React.FC<GoogleAnalyticsTrackerProps> = ({
       window.gtag("js", new Date());
     }
 
+    const isGtm = effectiveTagId.startsWith("GTM-");
+    const targetSrc = isGtm
+      ? `https://www.googletagmanager.com/gtm.js?id=${encodeURIComponent(effectiveTagId)}`
+      : `https://www.googletagmanager.com/gtag/js?id=${encodeURIComponent(effectiveTagId)}`;
+
     const scriptId = "fp-ga4-gtag-script";
-    if (window.__fpGaLoadedId !== effectiveGaId) {
+    const alreadyInHead = Array.from(document.querySelectorAll("script[src]")).some(
+      (s) => (s as HTMLScriptElement).src.includes(`id=${encodeURIComponent(effectiveTagId)}`)
+    );
+
+    if (window.__fpGaLoadedId !== effectiveTagId && !alreadyInHead) {
       const existing = document.getElementById(scriptId);
       if (existing) existing.remove();
 
       const script = document.createElement("script");
       script.id = scriptId;
       script.async = true;
-      script.src = `https://www.googletagmanager.com/gtag/js?id=${encodeURIComponent(effectiveGaId)}`;
+      script.src = targetSrc;
       document.head.appendChild(script);
-      window.__fpGaLoadedId = effectiveGaId;
     }
+    window.__fpGaLoadedId = effectiveTagId;
 
-    window.gtag("config", effectiveGaId, {
-      page_path: pagePath || window.location.pathname + window.location.search,
-      page_title: pageTitle || document.title,
-    });
+    const cleanPath = pagePath || window.location.pathname + window.location.search;
+    const cleanTitle = pageTitle || document.title;
 
-    if (article?.id) {
-      window.gtag("event", "article_read", {
-        article_id: article.id,
-        article_title: article.title,
-        article_category: article.category,
+    if (isGtm) {
+      window.dataLayer.push({
+        event: "page_view",
+        page_path: cleanPath,
+        page_title: cleanTitle,
+      });
+    } else {
+      window.gtag("config", effectiveTagId, {
+        page_path: cleanPath,
+        page_title: cleanTitle,
       });
     }
-  }, [effectiveGaId, pagePath, pageTitle, article?.id, article?.title, article?.category]);
+
+    if (article?.id) {
+      if (isGtm) {
+        window.dataLayer.push({
+          event: "article_read",
+          article_id: article.id,
+          article_title: article.title,
+          article_category: article.category,
+        });
+      } else {
+        window.gtag("event", "article_read", {
+          article_id: article.id,
+          article_title: article.title,
+          article_category: article.category,
+        });
+      }
+    }
+  }, [effectiveTagId, pagePath, pageTitle, article?.id, article?.title, article?.category]);
 
   return null;
 };

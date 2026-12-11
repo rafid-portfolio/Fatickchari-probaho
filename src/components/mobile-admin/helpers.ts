@@ -277,7 +277,7 @@ export async function shareArticleWithOneClick(
 export function isValidGaMeasurementId(raw?: string | null): boolean {
   const val = String(raw || "").trim();
   if (!val) return false;
-  return /^(G-[A-Z0-9]{4,}|GT-[A-Z0-9]{4,}|UA-\d+-\d+)$/i.test(val);
+  return /^(G-[A-Z0-9]{4,}|GT-[A-Z0-9]{4,}|GTM-[A-Z0-9]{4,}|UA-\d+-\d+)$/i.test(val);
 }
 
 export function getDhakaTodayKey(): string {

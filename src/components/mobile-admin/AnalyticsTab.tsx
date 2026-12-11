@@ -393,7 +393,7 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
     const cleanSite = siteUrl.trim().replace(/\/+$/, "");
 
     if (cleanGa && !isValidGaMeasurementId(cleanGa)) {
-      onToast("সঠিক Google Analytics ID দিন (যেমন: G-XXXXXXXXXX)");
+      onToast("সঠিক Google Analytics / Tag ID দিন (যেমন: G-XXXXXXXXXX বা GTM-XXXXXXXX)");
       return;
     }
 
@@ -757,13 +757,13 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
         <form onSubmit={handleSaveGaSettings} className="ma-ga-form">
           <div className="ma-field">
             <label htmlFor="ga-measurement-id" className="ma-label">
-              GA4 Measurement ID
+              GA4 Measurement ID / GTM Tag ID
             </label>
             <input
               id="ga-measurement-id"
               type="text"
               className="ma-input ma-mono-input"
-              placeholder="G-XXXXXXXXXX"
+              placeholder="G-XXXXXXXXXX অথবা GTM-P99CKMGB"
               value={gaId}
               onChange={(e) => setGaId(e.target.value)}
             />
