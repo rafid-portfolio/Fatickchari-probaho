@@ -1,10 +1,29 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { User } from "firebase/auth";
 import {
   AdminArticle,
   AdminDailyStat,
   AdminSettings,
   supabase,
 } from "../../lib/supabaseClient";
+import {
+  cleanGa4PropertyId,
+  fetchGa4AccountSummaries,
+  fetchGa4FullReport,
+  fetchGa4MeasurementIdForProperty,
+  Ga4ApiError,
+  Ga4LiveReport,
+  Ga4PropertySummary,
+} from "../../lib/googleAnalyticsApi";
+import {
+  getFirebaseProjectId,
+  getGoogleAnalyticsAccessToken,
+  googleAnalyticsSignIn,
+  googleAnalyticsSignOut,
+  initGoogleAnalyticsAuth,
+  invalidateGoogleAnalyticsAccessToken,
+  isGoogleAnalyticsAuthConfigured,
+} from "../../lib/googleAnalyticsAuth";
 import {
   CheckIcon,
   CopyLinkIcon,
@@ -18,6 +37,7 @@ import {
   formatShortDayBn,
   getDhakaTodayKey,
   isValidGaMeasurementId,
+  normalizeSiteBaseUrl,
   shareArticleWithOneClick,
   toBanglaDigits,
 } from "./helpers";
@@ -30,6 +50,14 @@ interface AnalyticsTabProps {
   onSaved: () => Promise<void> | void;
   onRefresh: () => Promise<void> | void;
   onToast: (message: string) => void;
+}
+
+function formatDurationBn(totalSeconds: number): string {
+  const sec = Math.max(0, Math.round(totalSeconds));
+  const mins = Math.floor(sec / 60);
+  const rem = sec % 60;
+  if (mins === 0) return `${toBanglaDigits(rem)} সেকেন্ড`;
+  return `${toBanglaDigits(mins)} মি. ${toBanglaDigits(rem)} সে.`;
 }
 
 export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
@@ -49,18 +77,255 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [showSql, setShowSql] = useState(false);
 
+  // Google Analytics OAuth + Live Data API State
+  const [gaUser, setGaUser] = useState<User | null>(null);
+  const [gaToken, setGaToken] = useState<string | null>(() =>
+    getGoogleAnalyticsAccessToken()
+  );
+  const [gaAuthLoading, setGaAuthLoading] = useState(false);
+  const [gaProperties, setGaProperties] = useState<Ga4PropertySummary[]>([]);
+  const [gaPropsLoading, setGaPropsLoading] = useState(false);
+  const [gaRangeDays, setGaRangeDays] = useState<7 | 30>(7);
+  const [gaReport, setGaReport] = useState<Ga4LiveReport | null>(null);
+  const [gaReportLoading, setGaReportLoading] = useState(false);
+  const [gaError, setGaError] = useState<string | null>(null);
+  const [gaApiDisabled, setGaApiDisabled] = useState(false);
+
   useEffect(() => {
     setGaId(settings?.ga_measurement_id || "");
     setPropertyId(settings?.ga_property_id || "");
     setSiteUrl(settings?.site_url || "");
   }, [settings]);
 
+  useEffect(() => {
+    const unsubscribe = initGoogleAnalyticsAuth(
+      (user, token) => {
+        setGaUser(user);
+        setGaToken(token);
+      },
+      (user) => {
+        setGaUser(user);
+        setGaToken(null);
+        setGaReport(null);
+      }
+    );
+    return () => unsubscribe();
+  }, []);
+
   const savedGaId = (settings?.ga_measurement_id || "").trim().toUpperCase();
   const isGaConnected = isValidGaMeasurementId(savedGaId);
-  const cleanPropId = (settings?.ga_property_id || "").replace(/\D/g, "");
+  const cleanPropId = cleanGa4PropertyId(propertyId || settings?.ga_property_id);
   const gaDashboardHref = cleanPropId
     ? `https://analytics.google.com/analytics/web/#/p${cleanPropId}/reports/intelligenthome`
     : "https://analytics.google.com/analytics/web/";
+  const firebaseProjectId = getFirebaseProjectId();
+
+  const persistGaConfigToSupabase = useCallback(
+    async (nextGaId: string, nextPropId: string, nextSiteUrl: string) => {
+      if (!supabase) return false;
+      const payload = {
+        id: "default",
+        ticker: settings?.ticker || "",
+        trending: settings?.trending || "",
+        categories: settings?.categories || "",
+        about: settings?.about || "",
+        editor: settings?.editor || "",
+        address: settings?.address || "",
+        email: settings?.email || "",
+        phone: settings?.phone || "",
+        whatsapp: settings?.whatsapp || "",
+        facebook: settings?.facebook || "",
+        ga_measurement_id: nextGaId.trim().toUpperCase(),
+        ga_property_id: cleanGa4PropertyId(nextPropId),
+        site_url: nextSiteUrl.trim().replace(/\/+$/, ""),
+      };
+
+      const { error } = await supabase
+        .from("settings")
+        .upsert(payload, { onConflict: "id" });
+
+      if (error) {
+        const msg = error.message || "";
+        if (
+          msg.includes("ga_measurement_id") ||
+          msg.includes("ga_property_id") ||
+          msg.includes("site_url")
+        ) {
+          setShowSql(true);
+          onToast("প্রথমে সুপাবেজে নিচের SQL কোডটি একবার রান করুন");
+          return false;
+        }
+        throw new Error(msg);
+      }
+
+      await onSaved();
+      return true;
+    },
+    [onSaved, onToast, settings]
+  );
+
+  const loadGaPropertiesAndReport = useCallback(
+    async (token: string, preferredPropId: string, days: 7 | 30) => {
+      setGaError(null);
+      setGaApiDisabled(false);
+      setGaPropsLoading(true);
+      let activePropId = cleanGa4PropertyId(preferredPropId);
+
+      try {
+        const list = await fetchGa4AccountSummaries(token);
+        setGaProperties(list);
+        if (!activePropId && list.length > 0) {
+          activePropId = list[0].propertyId;
+          setPropertyId(activePropId);
+        }
+      } catch (err) {
+        if (err instanceof Ga4ApiError) {
+          if (err.isUnauthorized) {
+            invalidateGoogleAnalyticsAccessToken();
+            setGaToken(null);
+          }
+          setGaApiDisabled(err.isApiDisabled);
+          setGaError(err.message);
+        } else {
+          setGaError("Google Analytics প্রপার্টি তালিকা আনা যায়নি।");
+        }
+      } finally {
+        setGaPropsLoading(false);
+      }
+
+      if (!activePropId) return;
+
+      setGaReportLoading(true);
+      try {
+        const report = await fetchGa4FullReport(token, activePropId, days);
+        setGaReport(report);
+      } catch (err) {
+        if (err instanceof Ga4ApiError) {
+          if (err.isUnauthorized) {
+            invalidateGoogleAnalyticsAccessToken();
+            setGaToken(null);
+          }
+          setGaApiDisabled(err.isApiDisabled);
+          setGaError(err.message);
+        } else {
+          setGaError("Google Analytics রিপোর্ট লোড করা যায়নি।");
+        }
+      } finally {
+        setGaReportLoading(false);
+      }
+    },
+    []
+  );
+
+  const handleGoogleSignIn = async () => {
+    setGaAuthLoading(true);
+    setGaError(null);
+    setGaApiDisabled(false);
+    try {
+      const res = await googleAnalyticsSignIn();
+      if (res) {
+        setGaUser(res.user);
+        setGaToken(res.accessToken);
+        onToast("Google অ্যাকাউন্ট সংযুক্ত হয়েছে");
+        await loadGaPropertiesAndReport(
+          res.accessToken,
+          propertyId || settings?.ga_property_id || "",
+          gaRangeDays
+        );
+      }
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : "Google সাইন-ইন সম্পন্ন করা যায়নি।";
+      setGaError(msg);
+      onToast(msg);
+    } finally {
+      setGaAuthLoading(false);
+    }
+  };
+
+  const handleGoogleSignOut = async () => {
+    await googleAnalyticsSignOut();
+    setGaToken(null);
+    setGaUser(null);
+    setGaProperties([]);
+    setGaReport(null);
+    setGaError(null);
+    setGaApiDisabled(false);
+    onToast("Google সংযোগ বিচ্ছিন্ন করা হয়েছে");
+  };
+
+  const handleSelectGaProperty = async (nextPropId: string) => {
+    const clean = cleanGa4PropertyId(nextPropId);
+    setPropertyId(clean);
+    if (!gaToken || !clean) return;
+
+    setGaReportLoading(true);
+    setGaError(null);
+    setGaApiDisabled(false);
+    try {
+      const detectedMeasurementId = await fetchGa4MeasurementIdForProperty(
+        gaToken,
+        clean
+      );
+      const nextGaId =
+        detectedMeasurementId && isValidGaMeasurementId(detectedMeasurementId)
+          ? detectedMeasurementId
+          : gaId;
+      if (detectedMeasurementId && !gaId) {
+        setGaId(detectedMeasurementId);
+      }
+
+      const [report] = await Promise.all([
+        fetchGa4FullReport(gaToken, clean, gaRangeDays),
+        persistGaConfigToSupabase(nextGaId, clean, siteUrl).catch(() => false),
+      ]);
+      setGaReport(report);
+      onToast("GA4 Property সংযুক্ত ও রিপোর্ট আপডেট হয়েছে");
+    } catch (err) {
+      if (err instanceof Ga4ApiError) {
+        if (err.isUnauthorized) {
+          invalidateGoogleAnalyticsAccessToken();
+          setGaToken(null);
+        }
+        setGaApiDisabled(err.isApiDisabled);
+        setGaError(err.message);
+      } else {
+        setGaError("GA4 রিপোর্ট লোড করা যায়নি।");
+      }
+    } finally {
+      setGaReportLoading(false);
+    }
+  };
+
+  const handleChangeRangeDays = async (days: 7 | 30) => {
+    setGaRangeDays(days);
+    if (!gaToken || !cleanPropId) return;
+    setGaReportLoading(true);
+    setGaError(null);
+    try {
+      const report = await fetchGa4FullReport(gaToken, cleanPropId, days);
+      setGaReport(report);
+    } catch (err) {
+      if (err instanceof Ga4ApiError) {
+        if (err.isUnauthorized) {
+          invalidateGoogleAnalyticsAccessToken();
+          setGaToken(null);
+        }
+        setGaApiDisabled(err.isApiDisabled);
+        setGaError(err.message);
+      }
+    } finally {
+      setGaReportLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (gaToken && cleanPropId && !gaReport && !gaReportLoading) {
+      loadGaPropertiesAndReport(gaToken, cleanPropId, gaRangeDays);
+    }
+  }, [gaToken, cleanPropId, gaReport, gaReportLoading, gaRangeDays, loadGaPropertiesAndReport]);
 
   const summary = useMemo(() => {
     const published = articles.filter((a) => a.status === "published");
@@ -114,6 +379,11 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
     };
   }, [articles, dailyStats]);
 
+  const gaMaxDailyViews = useMemo(
+    () => Math.max(1, ...(gaReport?.daily || []).map((d) => d.views)),
+    [gaReport]
+  );
+
   const handleSaveGaSettings = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!supabase) return;
@@ -129,47 +399,14 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
 
     setSaving(true);
     try {
-      const payload = {
-        id: "default",
-        ticker: settings?.ticker || "",
-        trending: settings?.trending || "",
-        categories: settings?.categories || "",
-        about: settings?.about || "",
-        editor: settings?.editor || "",
-        address: settings?.address || "",
-        email: settings?.email || "",
-        phone: settings?.phone || "",
-        whatsapp: settings?.whatsapp || "",
-        facebook: settings?.facebook || "",
-        ga_measurement_id: cleanGa,
-        ga_property_id: cleanProp,
-        site_url: cleanSite,
-      };
-
-      const { error } = await supabase
-        .from("settings")
-        .upsert(payload, { onConflict: "id" });
-
-      if (error) {
-        const msg = error.message || "";
-        if (
-          msg.includes("ga_measurement_id") ||
-          msg.includes("ga_property_id") ||
-          msg.includes("site_url")
-        ) {
-          setShowSql(true);
-          onToast("প্রথমে সুপাবেজে নিচের SQL কোডটি একবার রান করুন");
-          return;
-        }
-        throw new Error(msg);
+      const ok = await persistGaConfigToSupabase(cleanGa, cleanProp, cleanSite);
+      if (ok) {
+        onToast(
+          cleanGa
+            ? `Google Analytics (${cleanGa}) সংযুক্ত হয়েছে`
+            : "অ্যানালিটিক্স সেটিংস সংরক্ষিত হয়েছে"
+        );
       }
-
-      await onSaved();
-      onToast(
-        cleanGa
-          ? `Google Analytics (${cleanGa}) সংযুক্ত হয়েছে`
-          : "অ্যানালিটিক্স সেটিংস সংরক্ষিত হয়েছে"
-      );
     } catch (err) {
       onToast(err instanceof Error ? err.message : "সংযোগ সংরক্ষণ ব্যর্থ হয়েছে");
     } finally {
@@ -181,6 +418,9 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
     setRefreshing(true);
     try {
       await onRefresh();
+      if (gaToken && cleanPropId) {
+        await loadGaPropertiesAndReport(gaToken, cleanPropId, gaRangeDays);
+      }
       onToast("পরিসংখ্যান হালনাগাদ হয়েছে");
     } finally {
       setRefreshing(false);
@@ -201,6 +441,13 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
     }
   };
 
+  const handleCopyPathLink = async (pagePath: string) => {
+    const base = normalizeSiteBaseUrl(settings?.site_url);
+    const full = base ? `${base}${pagePath.startsWith("/") ? pagePath : `/${pagePath}`}` : pagePath;
+    const ok = await copyTextToClipboard(full);
+    onToast(ok ? "পাতার লিংক কপি হয়েছে" : "লিংক কপি করা যায়নি");
+  };
+
   const handleShareStory = async (story: AdminArticle) => {
     const result = await shareArticleWithOneClick(story, settings?.site_url);
     if (result === "copied") {
@@ -217,11 +464,283 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
 
   return (
     <div className="ma-stack">
-      {/* 1. Google Analytics Connection Card */}
+      {/* 1. Direct Google Account OAuth Integration for Live GA4 Reports */}
       <section className="ma-card">
         <div className="ma-ga-header">
           <div>
-            <h2 className="ma-section-title">Google Analytics (GA4)</h2>
+            <h2 className="ma-section-title">Google Analytics লাইভ ইন্টিগ্রেশন</h2>
+            <p className="ma-muted-note">
+              আপনার Google অ্যাকাউন্ট দিয়ে যুক্ত হলে এখান থেকেই রিয়েল-টাইম ভিজিটর, পেজভিউ ও জনপ্রিয় খবরের লাইভ GA4 রিপোর্ট দেখতে পারবেন।
+            </p>
+          </div>
+          <span
+            className={`ma-badge ${
+              gaToken ? "ma-badge-published" : "ma-badge-draft"
+            }`}
+          >
+            {gaToken ? "লাইভ যুক্ত" : "লগইন প্রয়োজন"}
+          </span>
+        </div>
+
+        {!isGoogleAnalyticsAuthConfigured() ? (
+          <p className="ma-muted-note">
+            Google ইন্টিগ্রেশন কনফিগারেশন পাওয়া যায়নি।
+          </p>
+        ) : !gaToken ? (
+          <div className="ma-gsi-wrap">
+            <button
+              type="button"
+              className="gsi-material-button"
+              onClick={handleGoogleSignIn}
+              disabled={gaAuthLoading}
+            >
+              <div className="gsi-material-button-state" />
+              <div className="gsi-material-button-content-wrapper">
+                <div className="gsi-material-button-icon" aria-hidden="true">
+                  <svg
+                    version="1.1"
+                    xmlns="http://www.w3.org/2000/svg"
+                    viewBox="0 0 48 48"
+                    style={{ display: "block", width: 20, height: 20 }}
+                  >
+                    <path
+                      fill="#EA4335"
+                      d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
+                    />
+                    <path
+                      fill="#4285F4"
+                      d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
+                    />
+                    <path
+                      fill="#FBBC05"
+                      d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"
+                    />
+                    <path
+                      fill="#34A853"
+                      d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
+                    />
+                    <path fill="none" d="M0 0h48v48H0z" />
+                  </svg>
+                </div>
+                <span className="gsi-material-button-contents">
+                  {gaAuthLoading ? "সংযুক্ত হচ্ছে..." : "Sign in with Google"}
+                </span>
+              </div>
+            </button>
+          </div>
+        ) : (
+          <div className="ma-ga-connected-box">
+            <div className="ma-ga-account-row">
+              <div className="ma-ga-account-info">
+                <div className="ma-ga-account-name">
+                  {gaUser?.displayName || "Google Analytics অ্যাকাউন্ট"}
+                </div>
+                {gaUser?.email && (
+                  <div className="ma-ga-account-email">{gaUser.email}</div>
+                )}
+              </div>
+              <button
+                type="button"
+                className="ma-cat-reset-btn"
+                onClick={handleGoogleSignOut}
+              >
+                সংযোগ বিচ্ছিন্ন
+              </button>
+            </div>
+
+            {gaPropsLoading ? (
+              <p className="ma-muted-note">GA4 Property তালিকা লোড হচ্ছে...</p>
+            ) : gaProperties.length > 0 ? (
+              <div className="ma-field ma-ga-prop-field">
+                <label htmlFor="ga-property-select" className="ma-label">
+                  আপনার GA4 Property নির্বাচন করুন
+                </label>
+                <select
+                  id="ga-property-select"
+                  className="ma-input"
+                  value={cleanPropId}
+                  onChange={(e) => handleSelectGaProperty(e.target.value)}
+                >
+                  <option value="">প্রপার্টি বেছে নিন...</option>
+                  {gaProperties.map((prop) => (
+                    <option key={prop.propertyId} value={prop.propertyId}>
+                      {prop.displayName} ({prop.accountName} · ID: {prop.propertyId})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ) : null}
+
+            <div className="ma-ga-range-row">
+              <div className="ma-chips-row">
+                <button
+                  type="button"
+                  className={`ma-chip ${gaRangeDays === 7 ? "ma-chip-active" : ""}`}
+                  onClick={() => handleChangeRangeDays(7)}
+                >
+                  গত ৭ দিন
+                </button>
+                <button
+                  type="button"
+                  className={`ma-chip ${gaRangeDays === 30 ? "ma-chip-active" : ""}`}
+                  onClick={() => handleChangeRangeDays(30)}
+                >
+                  গত ৩০ দিন
+                </button>
+              </div>
+              <button
+                type="button"
+                className="ma-link-btn"
+                onClick={() =>
+                  loadGaPropertiesAndReport(gaToken, cleanPropId, gaRangeDays)
+                }
+                disabled={gaReportLoading || gaPropsLoading}
+              >
+                {gaReportLoading ? "লোড হচ্ছে..." : "লাইভ রিফ্রেশ ↻"}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {gaError && (
+          <div className="ma-error-box ma-ga-error-box">
+            <p className="ma-ga-error-text">{gaError}</p>
+            {gaApiDisabled && firebaseProjectId && (
+              <div className="ma-ga-enable-links">
+                <a
+                  href={`https://console.cloud.google.com/apis/library/analyticsdata.googleapis.com?project=${encodeURIComponent(firebaseProjectId)}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="ma-cat-reset-btn"
+                >
+                  Analytics Data API চালু করুন ↗
+                </a>
+                <a
+                  href={`https://console.cloud.google.com/apis/library/analyticsadmin.googleapis.com?project=${encodeURIComponent(firebaseProjectId)}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="ma-cat-reset-btn"
+                >
+                  Analytics Admin API চালু করুন ↗
+                </a>
+              </div>
+            )}
+          </div>
+        )}
+      </section>
+
+      {/* Live GA4 Metrics Report when fetched */}
+      {gaToken && gaReport && (
+        <>
+          <div className="ma-section-header">
+            <h2 className="ma-section-title">
+              Google Analytics লাইভ রিপোর্ট (গত {toBanglaDigits(gaReport.rangeDays)} দিন)
+            </h2>
+            <span className="ma-muted-count">ID: {gaReport.propertyId}</span>
+          </div>
+
+          <div className="ma-stats-grid">
+            <div className="ma-stat-card">
+              <div className="ma-stat-value ma-stat-value-green">
+                {toBanglaDigits(gaReport.realtimeActiveUsers)}
+              </div>
+              <div className="ma-stat-label">এখন সক্রিয় পাঠক (লাইভ)</div>
+            </div>
+            <div className="ma-stat-card">
+              <div className="ma-stat-value ma-stat-value-red">
+                {toBanglaDigits(gaReport.totalViews)}
+              </div>
+              <div className="ma-stat-label">GA4 মোট পেজভিউ</div>
+            </div>
+            <div className="ma-stat-card">
+              <div className="ma-stat-value">
+                {toBanglaDigits(gaReport.totalActiveUsers)}
+              </div>
+              <div className="ma-stat-label">GA4 সক্রিয় পাঠক</div>
+            </div>
+            <div className="ma-stat-card">
+              <div className="ma-stat-value">
+                {toBanglaDigits(gaReport.totalSessions)}
+              </div>
+              <div className="ma-stat-label">
+                সেশন · গড় {formatDurationBn(gaReport.avgEngagementSeconds)}
+              </div>
+            </div>
+          </div>
+
+          {gaReport.daily.length > 0 && (
+            <section className="ma-card">
+              <h3 className="ma-ad-title">Google Analytics দৈনিক ভিউ ও পাঠক</h3>
+              <div className="ma-day-bars">
+                {gaReport.daily.slice(-10).map((row) => {
+                  const pct = Math.max(
+                    4,
+                    Math.round((row.views / gaMaxDailyViews) * 100)
+                  );
+                  return (
+                    <div key={row.day} className="ma-day-row">
+                      <div className="ma-day-top">
+                        <span className="ma-day-label">
+                          {formatShortDayBn(row.day)}
+                        </span>
+                        <span className="ma-day-numbers">
+                          {toBanglaDigits(row.activeUsers)} পাঠক ·{" "}
+                          {toBanglaDigits(row.views)} ভিউ
+                        </span>
+                      </div>
+                      <div className="ma-bar-track">
+                        <div className="ma-bar-fill" style={{ width: `${pct}%` }} />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+
+          {gaReport.topPages.length > 0 && (
+            <section className="ma-card">
+              <h3 className="ma-ad-title">GA4 অনুযায়ী সর্বাধিক দেখা পাতা</h3>
+              <div className="ma-top-list">
+                {gaReport.topPages.map((pg, idx) => (
+                  <div key={`${pg.path}-${idx}`} className="ma-top-item">
+                    <div className="ma-top-rank">{toBanglaDigits(idx + 1)}</div>
+                    <div className="ma-top-body">
+                      <div className="ma-top-title">{pg.title || pg.path}</div>
+                      <div className="ma-top-meta">
+                        <span className="ma-top-stat-pill">
+                          {toBanglaDigits(pg.views)} ভিউ
+                        </span>
+                        <span className="ma-top-stat-pill">
+                          {toBanglaDigits(pg.activeUsers)} পাঠক
+                        </span>
+                        <span className="ma-mono-path">{pg.path}</span>
+                      </div>
+                    </div>
+                    <div className="ma-top-actions">
+                      <button
+                        type="button"
+                        className="ma-mini-action"
+                        onClick={() => handleCopyPathLink(pg.path)}
+                        aria-label="পাতার লিংক কপি"
+                        title="পাতার লিংক কপি"
+                      >
+                        <CopyLinkIcon />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+        </>
+      )}
+
+      {/* 2. GA4 Measurement ID & Property Config Form */}
+      <section className="ma-card">
+        <div className="ma-ga-header">
+          <div>
+            <h2 className="ma-section-title">Google Analytics (GA4) ট্র্যাকিং কোড</h2>
             <p className="ma-muted-note">
               সংযুক্ত করলে ওয়েবসাইটের প্রতিটি পাতা ও খবরের লাইভ পাঠক ও ভিউ গুগল অ্যানালিটিক্সে যুক্ত হবে।
             </p>
@@ -252,7 +771,7 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
 
           <div className="ma-field">
             <label htmlFor="ga-property-id" className="ma-label">
-              GA4 Property ID (ঐচ্ছিক — সরাসরি রিপোর্ট খোলার জন্য)
+              GA4 Property ID (ড্যাশবোর্ড ও লাইভ রিপোর্টের জন্য)
             </label>
             <input
               id="ga-property-id"
@@ -276,7 +795,7 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
               placeholder={
                 typeof window !== "undefined"
                   ? window.location.origin
-                  : "https://yourwebsite.com"
+                  : "https://probaho-news.vercel.app"
               }
               value={siteUrl}
               onChange={(e) => setSiteUrl(e.target.value)}
@@ -294,7 +813,7 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
                 rel="noopener noreferrer"
                 className="ma-btn-secondary ma-ga-open-btn"
               >
-                <span>GA4 রিপোর্ট দেখুন</span>
+                <span>GA4 ড্যাশবোর্ড খুলুন</span>
                 <ExternalLinkIcon />
               </a>
             )}
@@ -302,9 +821,9 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
         </form>
       </section>
 
-      {/* 2. Reader & View Summary */}
+      {/* 3. Supabase Internal Reader & View Summary */}
       <div className="ma-section-header">
-        <h2 className="ma-section-title">পাঠক ও ভিউ পরিসংখ্যান</h2>
+        <h2 className="ma-section-title">পোর্টাল পাঠক ও ভিউ পরিসংখ্যান</h2>
         <button
           type="button"
           className="ma-link-btn"
@@ -366,7 +885,7 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
         </section>
       )}
 
-      {/* 3. Last 7 Days Daily Views & Readers */}
+      {/* 4. Last 7 Days Daily Views & Readers */}
       {summary.recent7.length > 0 && (
         <section className="ma-card">
           <h3 className="ma-ad-title">গত ৭ দিনের পাঠক ও ভিউ</h3>
@@ -394,7 +913,7 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
         </section>
       )}
 
-      {/* 4. Top Viewed Stories with 1-click Copy & Share */}
+      {/* 5. Top Viewed Stories with 1-click Copy & Share */}
       <section className="ma-card">
         <div className="ma-ga-header">
           <h3 className="ma-ad-title">সর্বাধিক পঠিত সংবাদ</h3>
@@ -453,7 +972,7 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
         )}
       </section>
 
-      {/* 5. Category Breakdown */}
+      {/* 6. Category Breakdown */}
       {summary.categories.length > 0 && (
         <section className="ma-card">
           <h3 className="ma-ad-title">বিভাগভিত্তিক ভিউ</h3>

@@ -1722,6 +1722,7 @@ export async function buildAdminZipBuffer(): Promise<Buffer> {
         },
         dependencies: {
           "@supabase/supabase-js": "^2.120.0",
+          firebase: "^13.5.0",
           next: "^15.3.0",
           react: "^19.0.1",
           "react-dom": "^19.0.1",
@@ -1997,6 +1998,25 @@ export const supabase: SupabaseClient | null = isSupabaseConfigured
   : null;
 `
   );
+
+  const gaLibFiles = [
+    "src/lib/googleAnalyticsAuth.ts",
+    "src/lib/googleAnalyticsApi.ts",
+  ];
+  for (const rel of gaLibFiles) {
+    const content = readProjectFile(rel);
+    if (content) {
+      zip.file(
+        `${rootFolder}/${rel}`,
+        rel.endsWith("Auth.ts") ? `"use client";\n\n${content}` : content
+      );
+    }
+  }
+
+  const firebaseCfg = readProjectFile("firebase-applet-config.json");
+  if (firebaseCfg) {
+    zip.file(`${rootFolder}/firebase-applet-config.json`, firebaseCfg);
+  }
 
   // Copy shared mobile-admin modules into Next.js src/components/mobile-admin/
   const mobileAdminFiles = [
