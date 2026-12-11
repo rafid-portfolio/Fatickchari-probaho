@@ -57,7 +57,16 @@ export const PublicHomeView: React.FC<PublicHomeViewProps> = ({
         </h1>
 
         {matched.length === 0 ? (
-          <div className="fp-empty-state">কোনো সংবাদ পাওয়া যায়নি।</div>
+          <div className="fp-empty-state">
+            <p className="fp-empty-title">কোনো সংবাদ পাওয়া যায়নি।</p>
+            <a
+              href="/"
+              onClick={(e) => handleLink(e, "/")}
+              className="fp-empty-back-btn"
+            >
+              ← প্রচ্ছদে ফিরে যান
+            </a>
+          </div>
         ) : (
           <div className="fp-grid-4">
             {matched.map((item) => {
@@ -276,82 +285,90 @@ export const PublicHomeView: React.FC<PublicHomeViewProps> = ({
         )}
 
         {/* 3. Hero Grid (1.5fr / 1fr / 300px, or 1.5fr / 1fr if no side ads) */}
-        <section className="fp-sec-first">
-          <div className={`fp-hero-grid ${hasSideAds ? "" : "fp-hero-grid--no-ads"}`}>
-            <HeroSlider slides={sliderStories} onNavigate={onNavigate} />
-
-            {/* CSS-only Radio Tabs Box matching slider height */}
-            <div className="fp-hero-tabs-box">
-              <div className="fp-hero-tabs-inner">
-                <input
-                  id="fp-tab-latest"
-                  type="radio"
-                  name="fp-hero-tab"
-                  defaultChecked
-                  className="fp-tab-radio"
-                />
-                <input
-                  id="fp-tab-popular"
-                  type="radio"
-                  name="fp-hero-tab"
-                  className="fp-tab-radio"
-                />
-
-                <div className="fp-tab-bar">
-                  <label htmlFor="fp-tab-latest" className="fp-tab-label">
-                    সর্বশেষ
-                  </label>
-                  <label htmlFor="fp-tab-popular" className="fp-tab-label">
-                    সর্বাধিক পঠিত
-                  </label>
-                </div>
-
-                <div className="fp-tab-panels">
-                  <div className="fp-tab-panel fp-tab-panel-latest">
-                    {latestTabStories.map((story) => {
-                      const href = `/news/${encodeURIComponent(story.id)}`;
-                      return (
-                        <a
-                          key={story.id}
-                          href={href}
-                          onClick={(e) => handleLink(e, href)}
-                          className="fp-tab-item"
-                        >
-                          <span className="fp-red-bullet" aria-hidden="true" />
-                          <span>{story.title}</span>
-                        </a>
-                      );
-                    })}
-                  </div>
-
-                  <div className="fp-tab-panel fp-tab-panel-popular">
-                    {popularTabStories.map((story) => {
-                      const href = `/news/${encodeURIComponent(story.id)}`;
-                      return (
-                        <a
-                          key={story.id}
-                          href={href}
-                          onClick={(e) => handleLink(e, href)}
-                          className="fp-tab-item"
-                        >
-                          <span className="fp-red-bullet" aria-hidden="true" />
-                          <span>{story.title}</span>
-                        </a>
-                      );
-                    })}
-                  </div>
-                </div>
-              </div>
+        {articles.length === 0 ? (
+          <section className="fp-sec-first">
+            <div className="fp-empty-state">
+              <p className="fp-empty-title">এখনো কোনো সংবাদ প্রকাশিত হয়নি।</p>
             </div>
+          </section>
+        ) : (
+          <section className="fp-sec-first">
+            <div className={`fp-hero-grid ${hasSideAds ? "" : "fp-hero-grid--no-ads"}`}>
+              <HeroSlider slides={sliderStories} onNavigate={onNavigate} />
 
-            {hasSideAds && (
-              <div className="fp-hero-ads">
-                <PortalAdSlot ad={sideAd} />
-                <PortalAdSlot ad={side2Ad} />
+              {/* CSS-only Radio Tabs Box matching slider height */}
+              <div className="fp-hero-tabs-box">
+                <div className="fp-hero-tabs-inner">
+                  <input
+                    id="fp-tab-latest"
+                    type="radio"
+                    name="fp-hero-tab"
+                    defaultChecked
+                    className="fp-tab-radio"
+                  />
+                  <input
+                    id="fp-tab-popular"
+                    type="radio"
+                    name="fp-hero-tab"
+                    className="fp-tab-radio"
+                  />
+
+                  <div className="fp-tab-bar">
+                    <label htmlFor="fp-tab-latest" className="fp-tab-label">
+                      সর্বশেষ
+                    </label>
+                    <label htmlFor="fp-tab-popular" className="fp-tab-label">
+                      সর্বাধিক পঠিত
+                    </label>
+                  </div>
+
+                  <div className="fp-tab-panels">
+                    <div className="fp-tab-panel fp-tab-panel-latest">
+                      {latestTabStories.map((story) => {
+                        const href = `/news/${encodeURIComponent(story.id)}`;
+                        return (
+                          <a
+                            key={story.id}
+                            href={href}
+                            onClick={(e) => handleLink(e, href)}
+                            className="fp-tab-item"
+                          >
+                            <span className="fp-red-bullet" aria-hidden="true" />
+                            <span>{story.title}</span>
+                          </a>
+                        );
+                      })}
+                    </div>
+
+                    <div className="fp-tab-panel fp-tab-panel-popular">
+                      {popularTabStories.map((story) => {
+                        const href = `/news/${encodeURIComponent(story.id)}`;
+                        return (
+                          <a
+                            key={story.id}
+                            href={href}
+                            onClick={(e) => handleLink(e, href)}
+                            className="fp-tab-item"
+                          >
+                            <span className="fp-red-bullet" aria-hidden="true" />
+                            <span>{story.title}</span>
+                          </a>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
               </div>
-            )}
-          </div>
-        </section>
+
+              {hasSideAds && (
+                <div className="fp-hero-ads">
+                  <PortalAdSlot ad={sideAd} />
+                  <PortalAdSlot ad={side2Ad} />
+                </div>
+              )}
+            </div>
+          </section>
+        )}
 
         {/* 4. Row of 4 small stories, ad top, 2 rows (8) photo cards, ad mid */}
         {stripFour.length > 0 && (

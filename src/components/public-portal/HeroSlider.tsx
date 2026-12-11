@@ -79,7 +79,7 @@ export const HeroSlider: React.FC<HeroSliderProps> = ({ slides, onNavigate }) =>
     if (startXRef.current === null) return;
     const delta = clientX - startXRef.current;
     dragDeltaRef.current = delta;
-    if (Math.abs(delta) > 8) {
+    if (Math.abs(delta) > 14) {
       didSwipeRef.current = true;
     }
     applyTrackTransform(activeIndex, delta, false);

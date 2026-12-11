@@ -2,6 +2,9 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 
 function isEditableTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
+  if (target.hasAttribute("data-allow-copy") || target.closest("[data-allow-copy='true']")) {
+    return true;
+  }
   const tag = target.tagName;
   return tag === "INPUT" || tag === "TEXTAREA" || target.isContentEditable;
 }

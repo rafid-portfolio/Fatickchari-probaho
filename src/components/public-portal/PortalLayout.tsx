@@ -199,11 +199,19 @@ export const PortalLayout: React.FC<PortalLayoutProps> = ({
                 <strong>সম্পাদক ও প্রকাশক:</strong> {settings.editor}
               </p>
             )}
-            <p className="fp-footer-credit-line">
-              {[settings.address, settings.phone ? `ফোন: ${settings.phone}` : "", settings.email]
-                .filter(Boolean)
-                .join(" · ")}
-            </p>
+            {[settings.address, settings.phone ? `ফোন: ${settings.phone}` : "", settings.email].some(
+              Boolean
+            ) ? (
+              <p className="fp-footer-credit-line">
+                {[settings.address, settings.phone ? `ফোন: ${settings.phone}` : "", settings.email]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </p>
+            ) : !settings.editor ? (
+              <p className="fp-footer-credit-line">
+                ফটিকছড়ি, চট্টগ্রাম · অনলাইন সংবাদ সংস্করণ
+              </p>
+            ) : null}
           </div>
 
           <div className="fp-footer-socials" aria-label="সামাজিক মাধ্যম">

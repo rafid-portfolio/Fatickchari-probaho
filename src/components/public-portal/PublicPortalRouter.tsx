@@ -35,6 +35,7 @@ export const PublicPortalRouter: React.FC = () => {
   const [loc, setLoc] = useState<ParsedLocation>(() => parseBrowserLocation());
   const [snapshot, setSnapshot] = useState<PublicPortalSnapshot | null>(null);
   const [detailArticle, setDetailArticle] = useState<PublicArticle | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
 
   const refreshSnapshot = useCallback(async () => {
     const next = await loadPublicPortalSnapshot();
@@ -57,6 +58,7 @@ export const PublicPortalRouter: React.FC = () => {
   useEffect(() => {
     if (!loc.articleId) {
       setDetailArticle(null);
+      setDetailLoading(false);
       document.title = "দৈনিক ফটিকছড়ি প্রবাহ — Dainik Fatickchari Probaho";
       return;
     }
@@ -64,15 +66,25 @@ export const PublicPortalRouter: React.FC = () => {
     const fromSnapshot = snapshot?.articles.find((a) => a.id === loc.articleId);
     if (fromSnapshot) {
       setDetailArticle(fromSnapshot);
+      setDetailLoading(false);
       return;
     }
 
     let cancelled = false;
-    loadSinglePublicArticle(loc.articleId).then((loaded) => {
-      if (!cancelled) {
-        setDetailArticle(loaded);
-      }
-    });
+    setDetailLoading(true);
+    loadSinglePublicArticle(loc.articleId)
+      .then((loaded) => {
+        if (!cancelled) {
+          setDetailArticle(loaded);
+          setDetailLoading(false);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setDetailArticle(null);
+          setDetailLoading(false);
+        }
+      });
     return () => {
       cancelled = true;
     };
@@ -132,16 +144,33 @@ export const PublicPortalRouter: React.FC = () => {
           onNavigate={navigate}
         />
       ) : loc.articleId ? (
-        detailArticle ? (
+        detailLoading ? (
+          <main className="fp-wrap fp-main">
+            <div className="fp-empty-state">সংবাদ লোড হচ্ছে...</div>
+          </main>
+        ) : detailArticle ? (
           <ArticleDetailView
             article={detailArticle}
             relatedArticles={snapshot.articles.filter((a) => a.id !== detailArticle.id)}
+            allArticles={snapshot.articles}
             articleAd={snapshot.ads.article}
             onNavigate={navigate}
           />
         ) : (
           <main className="fp-wrap fp-main">
-            <div className="fp-empty-state">সংবাদটি খুঁজে পাওয়া যায়নি।</div>
+            <div className="fp-empty-state">
+              <p className="fp-empty-title">সংবাদটি খুঁজে পাওয়া যায়নি।</p>
+              <a
+                href="/"
+                onClick={(e) => {
+                  e.preventDefault();
+                  navigate("/");
+                }}
+                className="fp-empty-back-btn"
+              >
+                ← প্রচ্ছদে ফিরে যান
+              </a>
+            </div>
           </main>
         )
       ) : (

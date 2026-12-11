@@ -1,19 +1,21 @@
-import React, { useEffect } from "react";
+import React, { useEffect, useMemo } from "react";
 import {
   formatDhakaDisplayDate,
   formatRelativeBanglaTime,
   getDhakaDateKey,
-  getExcerpt,
+  isValidUuid,
   PublicAd,
   PublicArticle,
 } from "../../lib/publicPortalData";
 import { supabase } from "../../lib/supabaseClient";
+import { ArticleShareBar } from "./ArticleShareBar";
 import { PortalAdSlot } from "./PortalAdSlot";
 import { PortalPhoto } from "./PortalPhoto";
 
 interface ArticleDetailViewProps {
   article: PublicArticle;
   relatedArticles: PublicArticle[];
+  allArticles?: PublicArticle[];
   articleAd?: PublicAd;
   onNavigate: (href: string) => void;
 }
@@ -21,12 +23,15 @@ interface ArticleDetailViewProps {
 export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
   article,
   relatedArticles,
+  allArticles,
   articleAd,
   onNavigate,
 }) => {
   useEffect(() => {
-    if (!supabase) return;
-    Promise.resolve(supabase.rpc("inc_views", { aid: article.id })).catch(() => undefined);
+    if (!supabase || !isValidUuid(article.id)) return;
+    Promise.resolve(supabase.rpc("inc_views", { aid: article.id })).catch(
+      () => undefined
+    );
   }, [article.id]);
 
   useEffect(() => {
@@ -53,11 +58,6 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
     }
   }, [article]);
 
-  const currentUrl =
-    typeof window !== "undefined" ? window.location.href : "";
-  const encodedUrl = encodeURIComponent(currentUrl);
-  const encodedTitle = encodeURIComponent(article.title);
-
   const paragraphs = article.body
     .split(/\n+/)
     .map((p) => p.trim())
@@ -68,8 +68,32 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
     onNavigate(href);
   };
 
-  const prevArticle = relatedArticles[0] || null;
-  const nextArticle = relatedArticles[1] || null;
+  const { prevArticle, nextArticle, readMoreArticles } = useMemo(() => {
+    const sourceList =
+      allArticles && allArticles.length > 0 ? allArticles : relatedArticles;
+    const currentIdx = sourceList.findIndex((a) => a.id === article.id);
+
+    let prev: PublicArticle | null = null;
+    let next: PublicArticle | null = null;
+    if (currentIdx >= 0) {
+      prev = currentIdx + 1 < sourceList.length ? sourceList[currentIdx + 1] : null;
+      next = currentIdx - 1 >= 0 ? sourceList[currentIdx - 1] : null;
+    } else {
+      prev = relatedArticles[0] || null;
+      next = relatedArticles[1] || null;
+    }
+
+    const others = sourceList.filter((a) => a.id !== article.id);
+    const sameCategory = others.filter((a) => a.category === article.category);
+    const differentCategory = others.filter((a) => a.category !== article.category);
+    const readMore = [...sameCategory, ...differentCategory].slice(0, 4);
+
+    return {
+      prevArticle: prev,
+      nextArticle: next,
+      readMoreArticles: readMore,
+    };
+  }, [allArticles, relatedArticles, article.id, article.category]);
 
   return (
     <main className="fp-article-wrap">
@@ -100,7 +124,12 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
         </div>
       ) : (
         <div className="fp-article-photo fp-article-photo--fallback" aria-hidden="true">
-          <img src="/logo.png" alt="" draggable={false} className="fp-article-fallback-logo" />
+          <img
+            src="/logo.png"
+            alt=""
+            draggable={false}
+            className="fp-article-fallback-logo"
+          />
           <span className="fp-article-fallback-caption">
             {article.category} · দৈনিক ফটিকছড়ি প্রবাহ
           </span>
@@ -113,7 +142,7 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
         ))}
       </article>
 
-      {/* Topic chips + understated share bar below article prose (matching reference) */}
+      {/* Topic chips + functional share & copy-link bar */}
       <div className="fp-article-footer-row">
         <div className="fp-article-topics">
           <span className="fp-article-topics-label">বিষয়:</span>
@@ -127,52 +156,15 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
             {article.category}
           </a>
           <a
-            href={`/?q=${encodeURIComponent("ফটিকছড়ি")}`}
-            onClick={(e) =>
-              handleLink(e, `/?q=${encodeURIComponent("ফটিকছড়ি")}`)
-            }
+            href="/"
+            onClick={(e) => handleLink(e, "/")}
             className="fp-topic-chip"
           >
-            ফটিকছড়ি
+            সর্বশেষ সংবাদ
           </a>
         </div>
 
-        <div className="fp-share-row">
-          <span className="fp-article-topics-label">শেয়ার:</span>
-          <a
-            href={`https://www.facebook.com/sharer/sharer.php?u=${encodedUrl}`}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="fp-share-btn fp-share-btn--fb"
-          >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-              <path d="M14 13.5h2.5l1-4H14v-2c0-1.03 0-2 2-2h1.5V2.14c-.326-.043-1.557-.14-2.857-.14C11.928 2 10 3.657 10 6.7v2.8H7v4h3V22h4v-8.5z" />
-            </svg>
-            <span>Facebook</span>
-          </a>
-          <a
-            href={`https://wa.me/?text=${encodedTitle}%20${encodedUrl}`}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="fp-share-btn fp-share-btn--wa"
-          >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-              <path d="M12.04 2a9.93 9.93 0 0 0-8.46 15.16L2 22l4.98-1.53A9.93 9.93 0 1 0 12.04 2Zm5.8 14.07c-.24.68-1.41 1.3-1.95 1.37-.52.07-1.18.1-1.9-.12-.44-.14-1-.33-1.72-.64-3.03-1.31-5-4.38-5.15-4.58-.15-.2-1.23-1.64-1.23-3.13 0-1.49.78-2.22 1.06-2.52.27-.3.6-.38.8-.38h.58c.18 0 .43-.07.67.51.25.6.84 2.07.92 2.22.07.15.12.33.02.53-.1.2-.15.33-.3.5-.15.18-.32.4-.45.54-.15.15-.31.32-.13.62.17.3.78 1.29 1.68 2.09 1.15 1.03 2.12 1.35 2.43 1.5.3.15.48.13.66-.07.18-.2.75-.88.95-1.18.2-.3.4-.25.67-.15.27.1 1.75.83 2.05.98.3.15.5.22.58.35.07.12.07.72-.17 1.4Z" />
-            </svg>
-            <span>WhatsApp</span>
-          </a>
-          <a
-            href={`https://www.facebook.com/dialog/send?link=${encodedUrl}&app_id=966242223397117&redirect_uri=${encodedUrl}`}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="fp-share-btn fp-share-btn--msg"
-          >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-              <path d="M12 2C6.48 2 2 6.14 2 11.25c0 2.91 1.45 5.5 3.72 7.2V22l3.4-1.87c.91.25 1.88.39 2.88.39 5.52 0 10-4.14 10-9.25S17.52 2 12 2Zm1 12.46-2.54-2.71-4.96 2.71 5.45-5.79 2.6 2.71 4.9-2.71L13 14.46Z" />
-            </svg>
-            <span>Messenger</span>
-          </a>
-        </div>
+        <ArticleShareBar title={article.title} articleId={article.id} />
       </div>
 
       {/* Middle-of-article Ad slot (supports image, text+link, or off) */}
@@ -189,7 +181,7 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
               }
               className="fp-prev-next-item"
             >
-              <span className="fp-prev-next-label">‹ পূর্ববর্তী</span>
+              <span className="fp-prev-next-label">‹ পূর্ববর্তী সংবাদ</span>
               <span className="fp-prev-next-title">{prevArticle.title}</span>
             </a>
           ) : (
@@ -204,7 +196,7 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
               }
               className="fp-prev-next-item fp-prev-next-item--right"
             >
-              <span className="fp-prev-next-label">পরবর্তী ›</span>
+              <span className="fp-prev-next-label">পরবর্তী সংবাদ ›</span>
               <span className="fp-prev-next-title">{nextArticle.title}</span>
             </a>
           ) : (
@@ -213,35 +205,26 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
         </nav>
       )}
 
-      {relatedArticles.length > 0 && (
+      {readMoreArticles.length > 0 && (
         <section className="fp-sec">
           <h2 className="fp-sec-heading">
             <span>আরও পড়ুন</span>
-            <span className="fp-sec-arrow" aria-hidden="true">»</span>
+            <span className="fp-sec-arrow" aria-hidden="true">
+              »
+            </span>
           </h2>
           <div className="fp-grid-4">
-            {relatedArticles.slice(0, 4).map((item) => {
+            {readMoreArticles.map((item) => {
               const href = `/news/${encodeURIComponent(item.id)}`;
               return (
                 <article key={item.id} className="fp-card">
-                  {item.image_url ? (
-                    <a
-                      href={href}
-                      onClick={(e) => handleLink(e, href)}
-                      className="fp-photo-box fp-ratio-16-10"
-                    >
-                      <PortalPhoto src={item.image_url} alt={item.title} />
-                    </a>
-                  ) : (
-                    <a
-                      href={href}
-                      onClick={(e) => handleLink(e, href)}
-                      className="fp-related-text-card"
-                    >
-                      <span className="fp-cat-lead-kicker">{item.category}</span>
-                      <p className="fp-related-excerpt">{getExcerpt(item.body, 95)}</p>
-                    </a>
-                  )}
+                  <a
+                    href={href}
+                    onClick={(e) => handleLink(e, href)}
+                    className="fp-photo-box fp-ratio-16-10"
+                  >
+                    <PortalPhoto src={item.image_url} alt={item.title} />
+                  </a>
                   <h3 className="fp-card-title">
                     <a href={href} onClick={(e) => handleLink(e, href)}>
                       {item.title}

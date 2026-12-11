@@ -248,11 +248,12 @@ export default function RootLayout({
     `"use client";
 
 import { useEffect } from "react";
+import { isValidUuid } from "../../lib/publicPortalData";
 import { supabase } from "../../lib/supabaseClient";
 
 export function ViewCounter({ articleId }: { articleId: string }) {
   useEffect(() => {
-    if (!supabase) return;
+    if (!supabase || !isValidUuid(articleId)) return;
     Promise.resolve(supabase.rpc("inc_views", { aid: articleId })).catch(() => undefined);
   }, [articleId]);
 
@@ -268,6 +269,7 @@ export function ViewCounter({ articleId }: { articleId: string }) {
     "src/components/public-portal/HeroSlider.tsx",
     "src/components/public-portal/EPaperPageView.tsx",
     "src/components/public-portal/PortalClientGuards.tsx",
+    "src/components/public-portal/ArticleShareBar.tsx",
   ];
   for (const rel of portalClientFiles) {
     const content = readProjectFile(rel);
@@ -453,11 +455,19 @@ export function PortalShell({
                 <strong>সম্পাদক ও প্রকাশক:</strong> {settings.editor}
               </p>
             )}
-            <p className="fp-footer-credit-line">
-              {[settings.address, settings.phone ? \`ফোন: \${settings.phone}\` : "", settings.email]
-                .filter(Boolean)
-                .join(" · ")}
-            </p>
+            {[settings.address, settings.phone ? \`ফোন: \${settings.phone}\` : "", settings.email].some(
+              Boolean
+            ) ? (
+              <p className="fp-footer-credit-line">
+                {[settings.address, settings.phone ? \`ফোন: \${settings.phone}\` : "", settings.email]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </p>
+            ) : !settings.editor ? (
+              <p className="fp-footer-credit-line">
+                ফটিকছড়ি, চট্টগ্রাম · অনলাইন সংবাদ সংস্করণ
+              </p>
+            ) : null}
           </div>
 
           <div className="fp-footer-socials" aria-label="সামাজিক মাধ্যম">
@@ -619,6 +629,7 @@ import { PortalShell } from "../../../components/public-portal/PortalShell";
 import { PortalPhoto } from "../../../components/public-portal/PortalPhoto";
 import { PortalAdSlot } from "../../../components/public-portal/PortalAdSlot";
 import { ViewCounter } from "../../../components/public-portal/ViewCounter";
+import { ArticleShareBar } from "../../../components/public-portal/ArticleShareBar";
 
 export const revalidate = 60;
 
@@ -667,17 +678,29 @@ export default async function NewsDetailPage({
     notFound();
   }
 
-  const allOther = snapshot.articles.filter((a) => a.id !== article.id);
-  const prevArticle = allOther[0] || null;
-  const nextArticle = allOther[1] || null;
-  const related = allOther.slice(0, 4);
+  const currentIdx = snapshot.articles.findIndex((a) => a.id === article.id);
+  const prevArticle =
+    currentIdx >= 0
+      ? currentIdx + 1 < snapshot.articles.length
+        ? snapshot.articles[currentIdx + 1]
+        : null
+      : snapshot.articles[0] || null;
+  const nextArticle =
+    currentIdx >= 0
+      ? currentIdx - 1 >= 0
+        ? snapshot.articles[currentIdx - 1]
+        : null
+      : snapshot.articles[1] || null;
+
+  const others = snapshot.articles.filter((a) => a.id !== article.id);
+  const sameCategory = others.filter((a) => a.category === article.category);
+  const differentCategory = others.filter((a) => a.category !== article.category);
+  const related = [...sameCategory, ...differentCategory].slice(0, 4);
 
   const paragraphs = article.body
     .split(/\\n+/)
     .map((p) => p.trim())
     .filter(Boolean);
-
-  const shareText = encodeURIComponent(article.title);
 
   return (
     <PortalShell settings={snapshot.settings} activeNav={article.category}>
@@ -730,50 +753,12 @@ export default async function NewsDetailPage({
             >
               {article.category}
             </a>
-            <a
-              href={\`/?q=\${encodeURIComponent("ফটিকছড়ি")}\`}
-              className="fp-topic-chip"
-            >
-              ফটিকছড়ি
+            <a href="/" className="fp-topic-chip">
+              সর্বশেষ সংবাদ
             </a>
           </div>
 
-          <div className="fp-share-row">
-            <span className="fp-article-topics-label">শেয়ার:</span>
-            <a
-              href={\`https://www.facebook.com/sharer/sharer.php?quote=\${shareText}\`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="fp-share-btn fp-share-btn--fb"
-            >
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                <path d="M14 13.5h2.5l1-4H14v-2c0-1.03 0-2 2-2h1.5V2.14c-.326-.043-1.557-.14-2.857-.14C11.928 2 10 3.657 10 6.7v2.8H7v4h3V22h4v-8.5z" />
-              </svg>
-              <span>Facebook</span>
-            </a>
-            <a
-              href={\`https://wa.me/?text=\${shareText}\`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="fp-share-btn fp-share-btn--wa"
-            >
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                <path d="M12.04 2a9.93 9.93 0 0 0-8.46 15.16L2 22l4.98-1.53A9.93 9.93 0 1 0 12.04 2Zm5.8 14.07c-.24.68-1.41 1.3-1.95 1.37-.52.07-1.18.1-1.9-.12-.44-.14-1-.33-1.72-.64-3.03-1.31-5-4.38-5.15-4.58-.15-.2-1.23-1.64-1.23-3.13 0-1.49.78-2.22 1.06-2.52.27-.3.6-.38.8-.38h.58c.18 0 .43-.07.67.51.25.6.84 2.07.92 2.22.07.15.12.33.02.53-.1.2-.15.33-.3.5-.15.18-.32.4-.45.54-.15.15-.31.32-.13.62.17.3.78 1.29 1.68 2.09 1.15 1.03 2.12 1.35 2.43 1.5.3.15.48.13.66-.07.18-.2.75-.88.95-1.18.2-.3.4-.25.67-.15.27.1 1.75.83 2.05.98.3.15.5.22.58.35.07.12.07.72-.17 1.4Z" />
-              </svg>
-              <span>WhatsApp</span>
-            </a>
-            <a
-              href={\`https://www.facebook.com/dialog/send?app_id=966242223397117&link=https://fatickchariprobaho.com/news/\${encodeURIComponent(article.id)}&redirect_uri=https://fatickchariprobaho.com\`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="fp-share-btn fp-share-btn--msg"
-            >
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                <path d="M12 2C6.48 2 2 6.14 2 11.25c0 2.91 1.45 5.5 3.72 7.2V22l3.4-1.87c.91.25 1.88.39 2.88.39 5.52 0 10-4.14 10-9.25S17.52 2 12 2Zm1 12.46-2.54-2.71-4.96 2.71 5.45-5.79 2.6 2.71 4.9-2.71L13 14.46Z" />
-              </svg>
-              <span>Messenger</span>
-            </a>
-          </div>
+          <ArticleShareBar title={article.title} articleId={article.id} />
         </div>
 
         <PortalAdSlot ad={snapshot.ads.article} wrapped />
@@ -785,7 +770,7 @@ export default async function NewsDetailPage({
                 href={\`/news/\${encodeURIComponent(prevArticle.id)}\`}
                 className="fp-prev-next-item"
               >
-                <span className="fp-prev-next-label">‹ পূর্ববর্তী</span>
+                <span className="fp-prev-next-label">‹ পূর্ববর্তী সংবাদ</span>
                 <span className="fp-prev-next-title">{prevArticle.title}</span>
               </a>
             ) : (
@@ -797,7 +782,7 @@ export default async function NewsDetailPage({
                 href={\`/news/\${encodeURIComponent(nextArticle.id)}\`}
                 className="fp-prev-next-item fp-prev-next-item--right"
               >
-                <span className="fp-prev-next-label">পরবর্তী ›</span>
+                <span className="fp-prev-next-label">পরবর্তী সংবাদ ›</span>
                 <span className="fp-prev-next-title">{nextArticle.title}</span>
               </a>
             ) : (
@@ -815,22 +800,12 @@ export default async function NewsDetailPage({
             <div className="fp-grid-4">
               {related.map((item) => (
                 <article key={item.id} className="fp-card">
-                  {item.image_url ? (
-                    <a
-                      href={\`/news/\${encodeURIComponent(item.id)}\`}
-                      className="fp-photo-box fp-ratio-16-10"
-                    >
-                      <PortalPhoto src={item.image_url} alt={item.title} />
-                    </a>
-                  ) : (
-                    <a
-                      href={\`/news/\${encodeURIComponent(item.id)}\`}
-                      className="fp-related-text-card"
-                    >
-                      <span className="fp-cat-lead-kicker">{item.category}</span>
-                      <p className="fp-related-excerpt">{getExcerpt(item.body, 95)}</p>
-                    </a>
-                  )}
+                  <a
+                    href={\`/news/\${encodeURIComponent(item.id)}\`}
+                    className="fp-photo-box fp-ratio-16-10"
+                  >
+                    <PortalPhoto src={item.image_url} alt={item.title} />
+                  </a>
                   <h3 className="fp-card-title">
                     <a href={\`/news/\${encodeURIComponent(item.id)}\`}>{item.title}</a>
                   </h3>

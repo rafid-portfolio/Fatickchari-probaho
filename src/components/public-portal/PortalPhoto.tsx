@@ -20,7 +20,16 @@ export const PortalPhoto: React.FC<PortalPhotoProps> = ({
   }, [resolvedSrc]);
 
   if (!resolvedSrc || failed) {
-    return <span className="fp-photo-blank" aria-hidden="true" />;
+    return (
+      <span className="fp-photo-blank" aria-hidden="true">
+        <img
+          src="/logo.png"
+          alt=""
+          draggable={false}
+          className="fp-photo-blank-logo"
+        />
+      </span>
+    );
   }
 
   return (
