@@ -97,6 +97,27 @@ export async function googleAnalyticsSignIn(): Promise<{
 
     cachedAccessToken = credential.accessToken;
     return { user: result.user, accessToken: cachedAccessToken };
+  } catch (err: unknown) {
+    const code =
+      typeof err === "object" && err !== null && "code" in err
+        ? String((err as { code?: unknown }).code || "")
+        : "";
+    if (code === "auth/unauthorized-domain") {
+      const host =
+        typeof window !== "undefined" ? window.location.hostname : "এই ডোমেইন";
+      throw new Error(
+        `Firebase Authorized Domains-এ "${host}" যোগ করা নেই। Firebase Console (${getFirebaseProjectId()}) → Authentication → Settings → Authorized domains-এ গিয়ে "${host}" যোগ করুন।`
+      );
+    }
+    if (code === "auth/popup-blocked") {
+      throw new Error(
+        "ব্রাউজার পপআপ ব্লক করেছে — অনুগ্রহ করে পপআপ Allow করে আবার চেষ্টা করুন।"
+      );
+    }
+    if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request") {
+      throw new Error("Google সাইন-ইন পপআপটি বন্ধ করা হয়েছে।");
+    }
+    throw err;
   } finally {
     isSigningIn = false;
   }
