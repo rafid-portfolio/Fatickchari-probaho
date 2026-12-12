@@ -39,6 +39,7 @@ import {
   getDhakaTodayKey,
   isValidGaMeasurementId,
   normalizeSiteBaseUrl,
+  saveAdminSettingsToSupabase,
   shareArticleWithOneClick,
   toBanglaDigits,
 } from "./helpers";
@@ -150,8 +151,8 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
       const finalSite = (nextSiteUrl || DEFAULT_PUBLIC_SITE_URL)
         .trim()
         .replace(/\/+$/, "");
-      const payload = {
-        id: "default",
+
+      const { usedFallback } = await saveAdminSettingsToSupabase(supabase, {
         ticker: settings?.ticker || "",
         trending: settings?.trending || "",
         categories: settings?.categories || "",
@@ -165,55 +166,16 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
         ga_measurement_id: finalGa,
         ga_property_id: cleanGa4PropertyId(nextPropId),
         site_url: finalSite,
-      };
+      });
 
-      const { error } = await supabase
-        .from("settings")
-        .upsert(payload, { onConflict: "id" });
-
-      if (error) {
-        const msg = error.message || "";
-        if (
-          msg.includes("ga_measurement_id") ||
-          msg.includes("ga_property_id") ||
-          msg.includes("site_url")
-        ) {
-          setShowSql(true);
-          onToast("প্রথমে সুপাবেজে নিচের SQL কোডটি একবার রান করুন");
-          return false;
-        }
-        if (
-          msg.includes("categories") ||
-          msg.includes("whatsapp") ||
-          msg.includes("trending")
-        ) {
-          const minimalPayload = {
-            id: "default",
-            ticker: settings?.ticker || "",
-            about: settings?.about || "",
-            editor: settings?.editor || "",
-            address: settings?.address || "",
-            email: settings?.email || "",
-            phone: settings?.phone || "",
-            facebook: settings?.facebook || "",
-            ga_measurement_id: finalGa,
-            ga_property_id: cleanGa4PropertyId(nextPropId),
-            site_url: finalSite,
-          };
-          const retry = await supabase
-            .from("settings")
-            .upsert(minimalPayload, { onConflict: "id" });
-          if (retry.error) throw new Error(retry.error.message);
-          await onSaved();
-          return true;
-        }
-        throw new Error(msg);
+      if (usedFallback) {
+        setShowSql(true);
       }
 
       await onSaved();
       return true;
     },
-    [onSaved, onToast, settings]
+    [onSaved, settings]
   );
 
   const loadGaPropertiesAndReport = useCallback(

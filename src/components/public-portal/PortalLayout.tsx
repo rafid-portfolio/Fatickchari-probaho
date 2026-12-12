@@ -38,6 +38,7 @@ export const PortalLayout: React.FC<PortalLayoutProps> = ({
   }, []);
 
   const handleLinkClick = (e: React.MouseEvent<HTMLAnchorElement>, href: string) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
     e.preventDefault();
     onNavigate(href);
   };

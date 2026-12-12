@@ -28,6 +28,7 @@ export const PublicHomeView: React.FC<PublicHomeViewProps> = ({
   const { articles, popularArticles, ads, settings, dbError } = snapshot;
 
   const handleLink = (e: React.MouseEvent<HTMLAnchorElement>, href: string) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
     e.preventDefault();
     onNavigate(href);
   };

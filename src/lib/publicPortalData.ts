@@ -204,11 +204,18 @@ export function getExcerpt(body: string, maxLength = 135): string {
   return `${clean.slice(0, maxLength).trim()}...`;
 }
 
-export function isValidUuid(value?: string | null): boolean {
-  if (!value) return false;
-  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
-    value.trim()
-  );
+export function isValidUuid(value?: string | number | null): boolean {
+  const s = String(value ?? "").trim();
+  if (!s) return false;
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
+}
+
+export function isValidArticleId(value?: string | number | null): boolean {
+  const s = String(value ?? "").trim();
+  if (!s || s.length > 160) return false;
+  if (isValidUuid(s)) return true;
+  if (/^\d{1,20}$/.test(s)) return true;
+  return /^[a-zA-Z0-9_-]{1,128}$/.test(s);
 }
 
 export function safeDecodeUriSegment(raw: string): string {
@@ -219,12 +226,32 @@ export function safeDecodeUriSegment(raw: string): string {
   }
 }
 
-export function extractArticleIdFromInput(raw?: string | null): string | null {
-  const input = String(raw || "").trim();
+export function extractArticleIdFromInput(raw?: string | number | null): string | null {
+  const input = String(raw ?? "").trim();
   if (!input) return null;
 
-  const withoutQueryOrHash = input.split(/[?#]/)[0];
-  const decoded = safeDecodeUriSegment(withoutQueryOrHash)
+  // Handle full URLs or query-string permalinks (?id=..., ?p=..., ?news=...)
+  let pathCandidate = input;
+  if (/^https?:\/\//i.test(input) || input.startsWith("/") || input.includes("?")) {
+    try {
+      const parsed = new URL(input, "https://localhost");
+      const queryId =
+        parsed.searchParams.get("id") ||
+        parsed.searchParams.get("p") ||
+        parsed.searchParams.get("news");
+      if (queryId && queryId.trim()) {
+        pathCandidate = queryId.trim();
+      } else {
+        pathCandidate = parsed.pathname;
+      }
+    } catch {
+      pathCandidate = input.split(/[?#]/)[0];
+    }
+  } else {
+    pathCandidate = input.split(/[?#]/)[0];
+  }
+
+  const decoded = safeDecodeUriSegment(pathCandidate)
     .replace(/\.html?$/i, "")
     .replace(/\/+$/, "")
     .trim();
@@ -232,14 +259,24 @@ export function extractArticleIdFromInput(raw?: string | null): string | null {
   if (!decoded) return null;
 
   const uuidMatch = decoded.match(
-    /[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/i
+    /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i
   );
   if (uuidMatch) {
     return uuidMatch[0].toLowerCase();
   }
 
   const segments = decoded.split("/").filter(Boolean);
-  return segments.length > 0 ? segments[segments.length - 1] : null;
+  if (segments.length === 0) return null;
+
+  const routeIdx = segments.findIndex(
+    (seg) => seg.toLowerCase() === "news" || seg.toLowerCase() === "article"
+  );
+  if (routeIdx >= 0 && routeIdx + 1 < segments.length) {
+    return segments[routeIdx + 1];
+  }
+
+  // For relative "[id]/[...slug]" inputs like "9/headline-slug", segments[0] is the ID
+  return segments[0];
 }
 
 export const DEFAULT_PRODUCTION_SITE_URL = "https://probaho-news.vercel.app";
@@ -308,13 +345,14 @@ export function getCanonicalSiteUrl(siteUrlOverride?: string | null): string {
   return DEFAULT_PRODUCTION_SITE_URL;
 }
 
-export function getArticlePermalinkPath(id: string): string {
-  const cleanId = extractArticleIdFromInput(id) || id.trim();
+export function getArticlePermalinkPath(id: string | number): string {
+  const rawId = String(id ?? "").trim();
+  const cleanId = extractArticleIdFromInput(rawId) || rawId;
   return `/news/${encodeURIComponent(cleanId)}`;
 }
 
 export function getArticleCanonicalUrl(
-  id: string,
+  id: string | number,
   siteUrlOverride?: string | null
 ): string {
   const origin = getCanonicalSiteUrl(siteUrlOverride);
@@ -466,48 +504,52 @@ function normalizeAdRow(row: Record<string, unknown>): PublicAd | null {
 function normalizeSettingsRows(rows: Record<string, unknown>[]): PublicSettings {
   if (!rows || rows.length === 0) return DEFAULT_SETTINGS;
 
-  // Support key-value row schema: settings(key, value)
-  if ("key" in rows[0] && "value" in rows[0]) {
-    const map: Record<string, string> = {};
-    for (const r of rows) {
+  const defaultRow =
+    rows.find((r) => String(r.id || "").trim() === "default") ||
+    rows.find((r) => String(r.key || "").trim() === "default") ||
+    rows[0];
+  const defaultUpdatedTs = Date.parse(String(defaultRow?.updated_at || "")) || 0;
+
+  const kvMap: Record<string, { value: string; updatedTs: number }> = {};
+  for (const r of rows) {
+    if ("key" in r && "value" in r) {
       const k = String(r.key || "").trim();
-      if (k) map[k] = String(r.value ?? "");
+      if (k && k !== "default") {
+        kvMap[k] = {
+          value: String(r.value ?? ""),
+          updatedTs: Date.parse(String(r.updated_at || "")) || 0,
+        };
+      }
     }
-    const phone = String(map.phone ?? "").trim();
-    return {
-      ticker: String(map.ticker ?? ""),
-      trending: String(map.trending ?? ""),
-      categories: String(map.categories ?? "").trim() || DEFAULT_SETTINGS.categories,
-      about: String(map.about ?? "").trim(),
-      editor: String(map.editor ?? "").trim(),
-      address: String(map.address ?? "").trim(),
-      email: String(map.email ?? "").trim(),
-      phone,
-      whatsapp: String(map.whatsapp ?? "").trim() || phone,
-      facebook: String(map.facebook ?? "").trim(),
-      ga_measurement_id: String(map.ga_measurement_id ?? "").trim().toUpperCase(),
-      ga_property_id: String(map.ga_property_id ?? "").trim(),
-      site_url: String(map.site_url ?? "").trim(),
-    };
   }
 
-  // Support single-row schema: settings(id, ticker, trending, categories, about, editor, address, email, phone, whatsapp, facebook, ga_measurement_id, ga_property_id, site_url)
-  const row = rows[0];
-  const resolvedPhone = String(row.phone ?? "").trim();
+  const pickField = (field: string): string => {
+    const colVal = String(defaultRow?.[field] ?? "").trim();
+    const kvEntry = kvMap[field];
+    const kvVal = kvEntry ? kvEntry.value.trim() : "";
+
+    if (kvEntry && kvEntry.updatedTs > defaultUpdatedTs) {
+      return kvVal || colVal;
+    }
+    if (colVal) return colVal;
+    return kvVal;
+  };
+
+  const resolvedPhone = pickField("phone");
   return {
-    ticker: String(row.ticker ?? ""),
-    trending: String(row.trending ?? ""),
-    categories: String(row.categories ?? "").trim() || DEFAULT_SETTINGS.categories,
-    about: String(row.about ?? "").trim(),
-    editor: String(row.editor ?? "").trim(),
-    address: String(row.address ?? "").trim(),
-    email: String(row.email ?? "").trim(),
+    ticker: pickField("ticker"),
+    trending: pickField("trending"),
+    categories: pickField("categories") || DEFAULT_SETTINGS.categories,
+    about: pickField("about"),
+    editor: pickField("editor"),
+    address: pickField("address"),
+    email: pickField("email"),
     phone: resolvedPhone,
-    whatsapp: String(row.whatsapp ?? "").trim() || resolvedPhone,
-    facebook: String(row.facebook ?? "").trim(),
-    ga_measurement_id: String(row.ga_measurement_id ?? "").trim().toUpperCase(),
-    ga_property_id: String(row.ga_property_id ?? "").trim(),
-    site_url: String(row.site_url ?? "").trim(),
+    whatsapp: pickField("whatsapp") || resolvedPhone,
+    facebook: pickField("facebook"),
+    ga_measurement_id: pickField("ga_measurement_id").toUpperCase(),
+    ga_property_id: pickField("ga_property_id"),
+    site_url: pickField("site_url"),
   };
 }
 
@@ -540,6 +582,7 @@ export async function loadPublicPortalSnapshot(): Promise<PublicPortalSnapshot> 
       !articlesRes.error && Array.isArray(articlesRes.data)
         ? (articlesRes.data as PublicArticle[]).map((item) => ({
             ...item,
+            id: String(item.id),
             image_url: resolveMediaUrl(item.image_url),
           }))
         : [];
@@ -556,6 +599,7 @@ export async function loadPublicPortalSnapshot(): Promise<PublicPortalSnapshot> 
       if (!popRes.error && Array.isArray(popRes.data) && popRes.data.length > 0) {
         popularArticles = (popRes.data as PublicArticle[]).map((item) => ({
           ...item,
+          id: String(item.id),
           image_url: resolveMediaUrl(item.image_url),
         }));
       }
@@ -600,10 +644,10 @@ export async function loadPublicPortalSnapshot(): Promise<PublicPortalSnapshot> 
 }
 
 export async function loadSinglePublicArticleDetailed(
-  id: string
+  id: string | number
 ): Promise<ArticleLookupResult> {
   const cleanId = extractArticleIdFromInput(id);
-  if (!cleanId || !isValidUuid(cleanId)) {
+  if (!cleanId || !isValidArticleId(cleanId)) {
     return {
       status: "invalid_id",
       article: null,
@@ -619,11 +663,16 @@ export async function loadSinglePublicArticleDetailed(
     };
   }
 
+  const queryId: string | number =
+    /^\d+$/.test(cleanId) && Number.isSafeInteger(Number(cleanId))
+      ? Number(cleanId)
+      : cleanId;
+
   try {
     const { data, error } = await supabase
       .from("articles")
       .select("id,title,body,category,image_url,status,published_at,created_at,updated_at")
-      .eq("id", cleanId)
+      .eq("id", queryId)
       .eq("status", "published")
       .maybeSingle();
 
@@ -648,6 +697,7 @@ export async function loadSinglePublicArticleDetailed(
       status: "found",
       article: {
         ...row,
+        id: String(row.id),
         image_url: resolveMediaUrl(row.image_url),
       },
       errorMessage: null,
@@ -661,7 +711,7 @@ export async function loadSinglePublicArticleDetailed(
   }
 }
 
-export async function loadSinglePublicArticle(id: string): Promise<PublicArticle | null> {
+export async function loadSinglePublicArticle(id: string | number): Promise<PublicArticle | null> {
   const res = await loadSinglePublicArticleDetailed(id);
   return res.article;
 }
@@ -681,31 +731,36 @@ function checkAndMarkDailyStorage(key: string): boolean {
   }
 }
 
-export async function trackArticleReadAnalytics(articleId: string): Promise<void> {
-  if (!supabase || !isValidUuid(articleId)) return;
+export async function trackArticleReadAnalytics(articleId: string | number): Promise<void> {
+  const cleanId = extractArticleIdFromInput(articleId) || String(articleId ?? "").trim();
+  if (!supabase || !isValidArticleId(cleanId)) return;
 
   const now = Date.now();
-  const prevTs = recentTrackedViews.get(`article:${articleId}`) || 0;
+  const prevTs = recentTrackedViews.get(`article:${cleanId}`) || 0;
   if (now - prevTs < 3000) return;
-  recentTrackedViews.set(`article:${articleId}`, now);
+  recentTrackedViews.set(`article:${cleanId}`, now);
 
   const today = getDhakaTodayIso();
-  const isUniqueArticle = checkAndMarkDailyStorage(`fp_read_${today}_${articleId}`);
+  const isUniqueArticle = checkAndMarkDailyStorage(`fp_read_${today}_${cleanId}`);
   const isUniqueSite = checkAndMarkDailyStorage(`fp_visitor_${today}`);
+  const rpcAid: string | number =
+    /^\d+$/.test(cleanId) && Number.isSafeInteger(Number(cleanId))
+      ? Number(cleanId)
+      : cleanId;
 
   try {
     const { error } = await supabase.rpc("record_article_read", {
-      aid: articleId,
+      aid: rpcAid,
       is_unique_article: isUniqueArticle,
       is_unique_site: isUniqueSite,
     });
     if (error) {
-      await Promise.resolve(supabase.rpc("inc_views", { aid: articleId })).catch(
+      await Promise.resolve(supabase.rpc("inc_views", { aid: rpcAid })).catch(
         () => undefined
       );
     }
   } catch {
-    await Promise.resolve(supabase.rpc("inc_views", { aid: articleId })).catch(
+    await Promise.resolve(supabase.rpc("inc_views", { aid: rpcAid })).catch(
       () => undefined
     );
   }

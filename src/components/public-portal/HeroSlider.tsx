@@ -102,6 +102,12 @@ export const HeroSlider: React.FC<HeroSliderProps> = ({ slides, onNavigate }) =>
     } else {
       applyTrackTransform(activeIndex, 0, true);
     }
+
+    if (didSwipeRef.current) {
+      window.setTimeout(() => {
+        didSwipeRef.current = false;
+      }, 120);
+    }
   };
 
   return (
@@ -126,7 +132,7 @@ export const HeroSlider: React.FC<HeroSliderProps> = ({ slides, onNavigate }) =>
     >
       <div ref={trackRef} className="fp-slider-track">
         {slides.map((slide, idx) => {
-          const href = `/news/${encodeURIComponent(slide.id)}`;
+          const href = `/news/${encodeURIComponent(String(slide.id))}`;
           const hasPhoto = Boolean(slide.image_url);
           return (
             <div key={slide.id} className="fp-slide-item">
@@ -134,6 +140,9 @@ export const HeroSlider: React.FC<HeroSliderProps> = ({ slides, onNavigate }) =>
                 href={href}
                 draggable={false}
                 onClick={(e) => {
+                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
+                    return;
+                  }
                   e.preventDefault();
                   if (didSwipeRef.current) {
                     didSwipeRef.current = false;

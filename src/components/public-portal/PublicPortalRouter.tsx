@@ -34,7 +34,7 @@ function parseBrowserLocation(): ParsedLocation {
   const epaperDate = url.searchParams.get("d")?.trim() || getDhakaTodayIso();
 
   let articleId: string | null = null;
-  const newsMatch = pathname.match(/^\/(?:news|article)\/(.+)$/);
+  const newsMatch = pathname.match(/^\/(?:news|article)\/(.+)$/i);
   if (newsMatch && newsMatch[1]) {
     articleId = extractArticleIdFromInput(newsMatch[1]);
   } else {
@@ -91,7 +91,9 @@ export const PublicPortalRouter: React.FC = () => {
       return;
     }
 
-    const fromSnapshot = snapshot?.articles.find((a) => a.id === loc.articleId);
+    const fromSnapshot = snapshot?.articles.find(
+      (a) => String(a.id) === String(loc.articleId)
+    );
     if (fromSnapshot) {
       setDetailArticle(fromSnapshot);
       setDetailStatus("found");
@@ -100,8 +102,14 @@ export const PublicPortalRouter: React.FC = () => {
     }
 
     let cancelled = false;
-    setDetailArticle(null);
-    setDetailLoading(true);
+    setDetailArticle((prev) =>
+      prev && String(prev.id) === String(loc.articleId) ? prev : null
+    );
+    setDetailLoading((prevLoading) =>
+      detailArticle && String(detailArticle.id) === String(loc.articleId)
+        ? prevLoading
+        : true
+    );
     loadSinglePublicArticleDetailed(loc.articleId)
       .then((res) => {
         if (!cancelled) {
@@ -227,7 +235,7 @@ export const PublicPortalRouter: React.FC = () => {
           <ArticleDetailView
             article={detailArticle}
             relatedArticles={(snapshot?.articles || []).filter(
-              (a) => a.id !== detailArticle.id
+              (a) => String(a.id) !== String(detailArticle.id)
             )}
             allArticles={snapshot?.articles || []}
             articleAd={snapshot?.ads.article}

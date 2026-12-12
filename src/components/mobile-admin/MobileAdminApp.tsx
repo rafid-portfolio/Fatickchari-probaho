@@ -37,6 +37,7 @@ import {
   getDhakaTodayKey,
   isTodayLocal,
   isValidGaMeasurementId,
+  normalizeAdminSettingsRows,
   parseAdminCategories,
   shareArticleWithOneClick,
   toBanglaDigits,
@@ -136,7 +137,7 @@ export const MobileAdminApp: React.FC = () => {
           .select("*")
           .order("created_at", { ascending: false }),
         supabase.from("ads").select("*"),
-        supabase.from("settings").select("*").eq("id", "default").maybeSingle(),
+        supabase.from("settings").select("*"),
         supabase
           .from("site_daily_stats")
           .select("*")
@@ -148,15 +149,21 @@ export const MobileAdminApp: React.FC = () => {
       if (adsRes.error) throw new Error(adsRes.error.message);
       if (settingsRes.error) throw new Error(settingsRes.error.message);
 
-      const loadedArticles = (articlesRes.data as AdminArticle[]) || [];
-      const loadedSettings = (settingsRes.data as AdminSettings | null) || null;
+      const loadedArticles = ((articlesRes.data as AdminArticle[]) || []).map((item) => ({
+        ...item,
+        id: String(item.id),
+      }));
+      const settingsRows = (settingsRes.data as Record<string, unknown>[]) || [];
+      const loadedSettings = normalizeAdminSettingsRows(settingsRows);
       const loadedDaily =
         !dailyRes.error && Array.isArray(dailyRes.data)
           ? (dailyRes.data as AdminDailyStat[])
           : [];
 
+      const hasKvSupport =
+        settingsRows.length > 0 && "key" in settingsRows[0] && "value" in settingsRows[0];
       const hasSettingsGa = Boolean(
-        loadedSettings && "ga_measurement_id" in loadedSettings
+        hasKvSupport || (settingsRows[0] && "ga_measurement_id" in settingsRows[0])
       );
       const hasReadersCol =
         loadedArticles.length === 0 || "readers" in loadedArticles[0];

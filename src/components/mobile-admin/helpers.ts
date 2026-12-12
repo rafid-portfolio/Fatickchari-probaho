@@ -213,10 +213,189 @@ export function normalizeSiteBaseUrl(siteUrl?: string | null): string {
   return DEFAULT_PUBLIC_SITE_URL;
 }
 
-export function buildArticlePermalink(articleId: string, siteUrl?: string | null): string {
-  const cleanId = encodeURIComponent(articleId.trim());
+export function buildArticlePermalink(
+  articleId: string | number,
+  siteUrl?: string | null
+): string {
+  const cleanId = encodeURIComponent(String(articleId ?? "").trim());
   const base = normalizeSiteBaseUrl(siteUrl);
   return base ? `${base}/news/${cleanId}` : `/news/${cleanId}`;
+}
+
+export function normalizeAdminSettingsRows(
+  rows: Record<string, unknown>[]
+): {
+  id: string;
+  ticker: string;
+  trending: string;
+  categories: string;
+  about: string;
+  editor: string;
+  address: string;
+  email: string;
+  phone: string;
+  whatsapp: string;
+  facebook: string;
+  ga_measurement_id: string;
+  ga_property_id: string;
+  site_url: string;
+  updated_at?: string;
+} | null {
+  if (!rows || rows.length === 0) return null;
+
+  const defaultRow =
+    rows.find((r) => String(r.id || "").trim() === "default") ||
+    rows.find((r) => String(r.key || "").trim() === "default") ||
+    rows[0];
+  const defaultUpdatedTs = Date.parse(String(defaultRow?.updated_at || "")) || 0;
+
+  const kvMap: Record<string, { value: string; updatedTs: number }> = {};
+  for (const r of rows) {
+    if ("key" in r && "value" in r) {
+      const k = String(r.key || "").trim();
+      if (k && k !== "default") {
+        kvMap[k] = {
+          value: String(r.value ?? ""),
+          updatedTs: Date.parse(String(r.updated_at || "")) || 0,
+        };
+      }
+    }
+  }
+
+  const pick = (field: string): string => {
+    const colVal = String(defaultRow?.[field] ?? "").trim();
+    const kvEntry = kvMap[field];
+    const kvVal = kvEntry ? kvEntry.value.trim() : "";
+
+    if (kvEntry && kvEntry.updatedTs > defaultUpdatedTs) {
+      return kvVal || colVal;
+    }
+    if (colVal) return colVal;
+    return kvVal;
+  };
+
+  return {
+    id: String(defaultRow?.id || "default"),
+    ticker: pick("ticker"),
+    trending: pick("trending"),
+    categories: pick("categories"),
+    about: pick("about"),
+    editor: pick("editor"),
+    address: pick("address"),
+    email: pick("email"),
+    phone: pick("phone"),
+    whatsapp: pick("whatsapp"),
+    facebook: pick("facebook"),
+    ga_measurement_id: pick("ga_measurement_id"),
+    ga_property_id: pick("ga_property_id"),
+    site_url: pick("site_url"),
+    updated_at: String(defaultRow?.updated_at || "") || undefined,
+  };
+}
+
+export async function saveAdminSettingsToSupabase(
+  client: SupabaseClient,
+  fields: Record<string, string>
+): Promise<{ usedFallback: boolean }> {
+  let usedFallback = false;
+
+  const existingRes = await client.from("settings").select("*").limit(30);
+  const existingRows = (!existingRes.error && Array.isArray(existingRes.data)
+    ? existingRes.data
+    : []) as Record<string, unknown>[];
+
+  const hasKvColumns =
+    existingRows.length > 0 && "key" in existingRows[0] && "value" in existingRows[0];
+
+  const sampleCols =
+    existingRows.length > 0 ? new Set(Object.keys(existingRows[0])) : null;
+
+  type SettingsWritePayload = {
+    id?: string;
+    key?: string;
+    value?: string;
+    ticker?: string;
+    trending?: string;
+    categories?: string;
+    about?: string;
+    editor?: string;
+    address?: string;
+    email?: string;
+    phone?: string;
+    whatsapp?: string;
+    facebook?: string;
+    ga_measurement_id?: string;
+    ga_property_id?: string;
+    site_url?: string;
+  };
+
+  // Build row payload containing only columns that exist (if known)
+  const rowPayload: SettingsWritePayload = { id: "default" };
+  const mutablePayload = rowPayload as Record<string, string | undefined>;
+  for (const [k, v] of Object.entries(fields)) {
+    if (!sampleCols || sampleCols.has(k)) {
+      mutablePayload[k] = v;
+    } else {
+      usedFallback = true;
+    }
+  }
+
+  // Try updating or upserting the default row cleanly
+  const defaultRowExists = existingRows.some(
+    (r) => String(r.id || "").trim() === "default"
+  );
+
+  if (defaultRowExists) {
+    const { error: updErr } = await client
+      .from("settings")
+      .update(rowPayload)
+      .eq("id", "default");
+    if (updErr) {
+      throw new Error(updErr.message);
+    }
+  } else {
+    const upsertPayload: SettingsWritePayload = hasKvColumns
+      ? { key: "default", value: "", ...rowPayload }
+      : rowPayload;
+    const conflictTarget = hasKvColumns ? "key" : "id";
+    const { error: upsErr } = await client
+      .from("settings")
+      .upsert(upsertPayload, { onConflict: conflictTarget });
+
+    if (upsErr) {
+      const msg = upsErr.message || "";
+      if (msg.includes("unique") || msg.includes("exclusion") || msg.includes("constraint")) {
+        const { error: insErr } = await client.from("settings").insert(upsertPayload);
+        if (insErr) throw new Error(insErr.message);
+      } else {
+        throw new Error(msg);
+      }
+    }
+  }
+
+  // If hybrid key/value schema is present, also sync every field as key/value rows
+  if (hasKvColumns) {
+    const kvRows = Object.entries(fields).map(([key, value]) => ({
+      key,
+      value,
+    }));
+    const { error: kvErr } = await client
+      .from("settings")
+      .upsert(kvRows, { onConflict: "key" });
+    if (kvErr) {
+      for (const row of kvRows) {
+        const exists = existingRows.some((r) => String(r.key || "") === row.key);
+        if (exists) {
+          await client.from("settings").update({ value: row.value }).eq("key", row.key);
+        } else {
+          await client.from("settings").insert(row);
+        }
+      }
+    }
+    usedFallback = false;
+  }
+
+  return { usedFallback };
 }
 
 export async function copyTextToClipboard(text: string): Promise<boolean> {
@@ -258,7 +437,7 @@ export async function copyTextToClipboard(text: string): Promise<boolean> {
 }
 
 export async function shareArticleWithOneClick(
-  article: { id: string; title: string },
+  article: { id: string | number; title: string },
   siteUrl?: string | null
 ): Promise<"shared" | "copied" | "failed"> {
   const url = buildArticlePermalink(article.id, siteUrl);

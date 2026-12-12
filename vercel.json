@@ -1,0 +1,33 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "rewrites": [
+    {
+      "source": "/news/(.*)",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/article/(.*)",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/epaper",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/epaper/(.*)",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/admin",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/admin/(.*)",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/((?!api/|assets/|sw\\.js$|admin-manifest\\.webmanifest$|.*\\.(?:js|css|png|jpg|jpeg|webp|gif|svg|ico|woff2?|ttf|json|xml|txt|webmanifest)$).*)",
+      "destination": "/index.html"
+    }
+  ]
+}

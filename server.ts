@@ -517,9 +517,26 @@ async function startServer() {
     app.get(["/news/*", "/article/*"], async (req, res) => {
       try {
         let html = fs.readFileSync(indexHtmlPath, "utf8");
-        const uuidMatch = req.path.match(
-          /[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/i
+        const pathWithoutExt = decodeURIComponent(req.path)
+          .replace(/\.html?$/i, "")
+          .replace(/\/+$/, "");
+        const uuidMatch = pathWithoutExt.match(
+          /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i
         );
+        const pathSegments = pathWithoutExt.split("/").filter(Boolean);
+        const routeIdx = pathSegments.findIndex(
+          (seg) => seg.toLowerCase() === "news" || seg.toLowerCase() === "article"
+        );
+        const rawSegmentId =
+          routeIdx >= 0 && routeIdx + 1 < pathSegments.length
+            ? pathSegments[routeIdx + 1]
+            : null;
+        const articleId = uuidMatch
+          ? uuidMatch[0].toLowerCase()
+          : rawSegmentId && (/^\d{1,20}$/.test(rawSegmentId) || /^[a-zA-Z0-9_-]{1,128}$/.test(rawSegmentId))
+          ? rawSegmentId
+          : null;
+
         const sbUrl = (process.env.VITE_SUPABASE_URL || "").trim().replace(/\/+$/, "");
         const sbKey = (process.env.VITE_SUPABASE_ANON_KEY || "").trim();
         const siteOriginRaw = (process.env.VITE_SITE_URL || "https://probaho-news.vercel.app")
@@ -529,13 +546,12 @@ async function startServer() {
           ? siteOriginRaw
           : `https://${siteOriginRaw}`;
 
-        if (uuidMatch && sbUrl && sbKey) {
-          const articleId = uuidMatch[0].toLowerCase();
+        if (articleId && sbUrl && sbKey) {
           const controller = new AbortController();
           const timer = setTimeout(() => controller.abort(), 1600);
           try {
             const resp = await fetch(
-              `${sbUrl}/rest/v1/articles?select=id,title,body,category,image_url,published_at,created_at&id=eq.${articleId}&status=eq.published&limit=1`,
+              `${sbUrl}/rest/v1/articles?select=id,title,body,category,image_url,published_at,created_at&id=eq.${encodeURIComponent(articleId)}&status=eq.published&limit=1`,
               {
                 headers: {
                   apikey: sbKey,
@@ -546,7 +562,7 @@ async function startServer() {
             );
             if (resp.ok) {
               const rows = (await resp.json()) as Array<{
-                id?: string;
+                id?: string | number;
                 title?: string;
                 body?: string;
                 category?: string;

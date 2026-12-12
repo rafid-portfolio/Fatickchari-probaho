@@ -4,6 +4,7 @@ import {
   ADMIN_CATEGORIES,
   DEFAULT_PUBLIC_SITE_URL,
   parseAdminCategories,
+  saveAdminSettingsToSupabase,
 } from "./helpers";
 
 interface SettingsTabProps {
@@ -104,53 +105,30 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
       cleanedCategories.length > 0 ? cleanedCategories : [...ADMIN_CATEGORIES];
     setCategoriesList(finalCategories);
 
-    const basePayload = {
-      id: "default",
-      ticker,
-      trending: trending.trim(),
-      about: about.trim(),
-      editor: editor.trim(),
-      address: address.trim(),
-      email: email.trim(),
-      phone: phone.trim(),
-      facebook: facebook.trim(),
-    };
-
     setSaving(true);
     try {
-      const { error } = await supabase.from("settings").upsert(
-        {
-          ...basePayload,
-          categories: finalCategories.join(", "),
-          whatsapp: whatsapp.trim(),
-          site_url: siteUrl.trim().replace(/\/+$/, ""),
-          ga_measurement_id: settings?.ga_measurement_id || "",
-          ga_property_id: settings?.ga_property_id || "",
-        },
-        { onConflict: "id" }
-      );
-
-      if (error) {
-        const msg = error.message || "";
-        if (
-          msg.includes("categories") ||
-          msg.includes("whatsapp") ||
-          msg.includes("site_url") ||
-          msg.includes("ga_measurement_id")
-        ) {
-          const fallback = await supabase
-            .from("settings")
-            .upsert(basePayload, { onConflict: "id" });
-          if (fallback.error) throw new Error(fallback.error.message);
-          await onSaved();
-          onToast("সেটিংস সেভ হয়েছে (সম্পূর্ণ ফিচারের জন্য schema.sql আপডেট করুন)");
-          return;
-        }
-        throw new Error(msg);
-      }
+      const { usedFallback } = await saveAdminSettingsToSupabase(supabase, {
+        ticker,
+        trending: trending.trim(),
+        categories: finalCategories.join(", "),
+        about: about.trim(),
+        editor: editor.trim(),
+        address: address.trim(),
+        email: email.trim(),
+        phone: phone.trim(),
+        whatsapp: whatsapp.trim(),
+        facebook: facebook.trim(),
+        site_url: siteUrl.trim().replace(/\/+$/, ""),
+        ga_measurement_id: settings?.ga_measurement_id || "",
+        ga_property_id: settings?.ga_property_id || "",
+      });
 
       await onSaved();
-      onToast("সেটিংস সংরক্ষিত হয়েছে");
+      onToast(
+        usedFallback
+          ? "সেটিংস সেভ হয়েছে (সম্পূর্ণ ফিচারের জন্য schema.sql আপডেট করুন)"
+          : "সেটিংস সংরক্ষিত হয়েছে"
+      );
     } catch (err) {
       onToast(err instanceof Error ? err.message : "সেটিংস সংরক্ষণ ব্যর্থ হয়েছে");
     } finally {

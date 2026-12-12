@@ -895,7 +895,7 @@ import { redirect } from "next/navigation";
 import {
   extractArticleIdFromInput,
   getArticlePermalinkPath,
-  isValidUuid,
+  isValidArticleId,
   loadPublicPortalSnapshot,
 } from "../lib/publicPortalData";
 import { PortalShell } from "../components/public-portal/PortalShell";
@@ -934,7 +934,7 @@ export default async function HomePage({
   const sp = await searchParams;
   const legacyIdRaw = sp.id || sp.p || sp.news;
   const legacyClean = legacyIdRaw ? extractArticleIdFromInput(legacyIdRaw) : null;
-  if (legacyClean && isValidUuid(legacyClean)) {
+  if (legacyClean && isValidArticleId(legacyClean)) {
     redirect(getArticlePermalinkPath(legacyClean));
   }
 
@@ -966,7 +966,7 @@ export default async function HomePage({
 import {
   extractArticleIdFromInput,
   getArticlePermalinkPath,
-  isValidUuid,
+  isValidArticleId,
 } from "../../lib/publicPortalData";
 
 export const dynamic = "force-dynamic";
@@ -979,7 +979,7 @@ export default async function NewsIndexRedirect({
   const sp = await searchParams;
   const raw = sp.id || sp.p || sp.news;
   const clean = raw ? extractArticleIdFromInput(raw) : null;
-  if (clean && isValidUuid(clean)) {
+  if (clean && isValidArticleId(clean)) {
     redirect(getArticlePermalinkPath(clean));
   }
   redirect("/");
@@ -1194,7 +1194,9 @@ export default async function NewsDetailPage({
   const publishedIso = article.published_at || article.created_at;
   const modifiedIso = article.updated_at || publishedIso;
 
-  const currentIdx = snapshot.articles.findIndex((a) => a.id === article.id);
+  const currentIdx = snapshot.articles.findIndex(
+    (a) => String(a.id) === String(article.id)
+  );
   const prevArticle =
     currentIdx >= 0
       ? currentIdx + 1 < snapshot.articles.length
@@ -1208,7 +1210,7 @@ export default async function NewsDetailPage({
         : null
       : snapshot.articles[1] || null;
 
-  const others = snapshot.articles.filter((a) => a.id !== article.id);
+  const others = snapshot.articles.filter((a) => String(a.id) !== String(article.id));
   const sameCategory = others.filter((a) => a.category === article.category);
   const differentCategory = others.filter((a) => a.category !== article.category);
   const related = [...sameCategory, ...differentCategory].slice(0, 4);
@@ -1646,7 +1648,7 @@ export async function GET() {
     `import crypto from "crypto";
 import { revalidatePath } from "next/cache";
 import { NextRequest, NextResponse } from "next/server";
-import { extractArticleIdFromInput, getArticlePermalinkPath, isValidUuid } from "../../../lib/publicPortalData";
+import { extractArticleIdFromInput, getArticlePermalinkPath, isValidArticleId } from "../../../lib/publicPortalData";
 
 function verifySecret(provided: string, expected: string): boolean {
   const a = Buffer.from(provided);
@@ -1676,7 +1678,7 @@ export async function POST(req: NextRequest) {
   try {
     const body = (await req.json()) as { articleId?: string };
     const clean = body?.articleId ? extractArticleIdFromInput(String(body.articleId)) : null;
-    if (clean && isValidUuid(clean)) {
+    if (clean && isValidArticleId(clean)) {
       articleId = clean;
     }
   } catch {

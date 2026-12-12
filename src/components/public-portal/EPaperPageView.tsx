@@ -80,6 +80,7 @@ export const EPaperPageView: React.FC<EPaperPageViewProps> = ({
     PAGE_TABS.find((tab) => tab.id === activeTab)?.label || "সম্পূর্ণ সংস্করণ";
 
   const handleLink = (e: React.MouseEvent<HTMLAnchorElement>, href: string) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
     e.preventDefault();
     onNavigate(href);
   };

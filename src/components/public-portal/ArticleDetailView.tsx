@@ -79,6 +79,7 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
     .filter(Boolean);
 
   const handleLink = (e: React.MouseEvent<HTMLAnchorElement>, href: string) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
     e.preventDefault();
     onNavigate(href);
   };
@@ -86,7 +87,7 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
   const { prevArticle, nextArticle, readMoreArticles } = useMemo(() => {
     const sourceList =
       allArticles && allArticles.length > 0 ? allArticles : relatedArticles;
-    const currentIdx = sourceList.findIndex((a) => a.id === article.id);
+    const currentIdx = sourceList.findIndex((a) => String(a.id) === String(article.id));
 
     let prev: PublicArticle | null = null;
     let next: PublicArticle | null = null;
@@ -98,7 +99,7 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
       next = relatedArticles[1] || null;
     }
 
-    const others = sourceList.filter((a) => a.id !== article.id);
+    const others = sourceList.filter((a) => String(a.id) !== String(article.id));
     const sameCategory = others.filter((a) => a.category === article.category);
     const differentCategory = others.filter((a) => a.category !== article.category);
     const readMore = [...sameCategory, ...differentCategory].slice(0, 4);

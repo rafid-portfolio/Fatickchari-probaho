@@ -78,7 +78,7 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
     }
   };
 
-  const handleCopyPermalink = async (targetArticle: { id: string; title: string }) => {
+  const handleCopyPermalink = async (targetArticle: { id: string | number; title: string }) => {
     const permalink = buildArticlePermalink(targetArticle.id, siteUrl);
     const ok = await copyTextToClipboard(permalink);
     if (ok) {
@@ -90,7 +90,7 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
     }
   };
 
-  const handleNativeShare = async (targetArticle: { id: string; title: string }) => {
+  const handleNativeShare = async (targetArticle: { id: string | number; title: string }) => {
     const res = await shareArticleWithOneClick(targetArticle, siteUrl);
     if (res === "copied") {
       setLinkCopied(true);
@@ -118,6 +118,11 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
       let successMsg = "";
 
       if (article) {
+        const rawId = String(article.id).trim();
+        const dbId: string | number =
+          /^\d+$/.test(rawId) && Number.isSafeInteger(Number(rawId))
+            ? Number(rawId)
+            : rawId;
         const { data, error } = await supabase
           .from("articles")
           .update({
@@ -129,12 +134,12 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
             published_at:
               targetStatus === "published" ? article.published_at || nowIso : article.published_at,
           })
-          .eq("id", article.id)
+          .eq("id", dbId)
           .select("*")
           .single();
 
         if (error) throw new Error(error.message);
-        savedRecord = (data as AdminArticle) || {
+        const rawSaved = (data as AdminArticle) || {
           ...article,
           title: cleanTitle,
           body: cleanBody,
@@ -142,6 +147,7 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
           image_url: imageUrl,
           status: targetStatus,
         };
+        savedRecord = { ...rawSaved, id: String(rawSaved.id) };
         successMsg =
           targetStatus === "published"
             ? article.status === "published"
@@ -163,7 +169,8 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
           .single();
 
         if (error) throw new Error(error.message);
-        savedRecord = data as AdminArticle;
+        const rawSaved = data as AdminArticle;
+        savedRecord = { ...rawSaved, id: String(rawSaved.id) };
         successMsg =
           targetStatus === "published" ? "খবর প্রকাশিত হয়েছে" : "খসড়া সংরক্ষিত হয়েছে";
       }
@@ -192,7 +199,12 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
     }
     setDeleting(true);
     try {
-      const { error } = await supabase.from("articles").delete().eq("id", article.id);
+      const rawId = String(article.id).trim();
+      const dbId: string | number =
+        /^\d+$/.test(rawId) && Number.isSafeInteger(Number(rawId))
+          ? Number(rawId)
+          : rawId;
+      const { error } = await supabase.from("articles").delete().eq("id", dbId);
       if (error) throw new Error(error.message);
       await onSaved("খবরটি মুছে ফেলা হয়েছে");
       onClose();
