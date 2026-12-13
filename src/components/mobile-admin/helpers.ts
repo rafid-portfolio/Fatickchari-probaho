@@ -553,6 +553,174 @@ export function formatShortDayBn(isoDay: string): string {
   }
 }
 
+export function isSafeHttpUrlInput(raw?: string | null, allowEmpty = true): boolean {
+  const val = String(raw || "").trim();
+  if (!val) return allowEmpty;
+  if (val.startsWith("//")) return false;
+  try {
+    const parsed = new URL(val);
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
+export function getAllowedAdminEmailsFromEnv(): string[] {
+  try {
+    const metaEnv = (
+      import.meta as unknown as { env?: Record<string, string | undefined> }
+    )?.env;
+    const raw = String(
+      metaEnv?.VITE_ADMIN_EMAIL ||
+        (typeof process !== "undefined" ? process.env?.NEXT_PUBLIC_ADMIN_EMAIL : "") ||
+        ""
+    ).trim();
+    if (!raw) return [];
+    return raw
+      .split(",")
+      .map((e) => e.trim().toLowerCase())
+      .filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+export function isEmailAllowedByEnv(email?: string | null): boolean {
+  const allowed = getAllowedAdminEmailsFromEnv();
+  if (allowed.length === 0) return true;
+  const normalized = String(email || "").trim().toLowerCase();
+  return Boolean(normalized && allowed.includes(normalized));
+}
+
+export async function verifyAdminAllowlistAccess(
+  client: SupabaseClient,
+  userEmail?: string | null
+): Promise<{ allowed: boolean; lockedInDb: boolean; error?: string }> {
+  const normalized = String(userEmail || "").trim().toLowerCase();
+  if (!normalized) {
+    return { allowed: false, lockedInDb: false, error: "অ্যাডমিন ইমেইল পাওয়া যায়নি।" };
+  }
+  if (!isEmailAllowedByEnv(normalized)) {
+    return {
+      allowed: false,
+      lockedInDb: true,
+      error: "এই অ্যাকাউন্টটি অ্যাডমিন হিসেবে অনুমোদিত নয়।",
+    };
+  }
+  try {
+    const { data, error } = await client
+      .from("admin_users")
+      .select("email")
+      .limit(10);
+    if (error) {
+      // admin_users table not created yet — rely on env allowlist & Supabase Auth
+      return { allowed: true, lockedInDb: false };
+    }
+    const rows = Array.isArray(data) ? data : [];
+    if (rows.length === 0) {
+      return { allowed: true, lockedInDb: false };
+    }
+    const matched = rows.some(
+      (r) => String((r as { email?: string }).email || "").trim().toLowerCase() === normalized
+    );
+    if (!matched) {
+      return {
+        allowed: false,
+        lockedInDb: true,
+        error: "এই অ্যাকাউন্টটি অনুমোদিত অ্যাডমিন তালিকায় নেই।",
+      };
+    }
+    return { allowed: true, lockedInDb: true };
+  } catch {
+    return { allowed: true, lockedInDb: false };
+  }
+}
+
+export const ADMIN_SECURITY_LOCK_SQL = `create table if not exists public.admin_users (
+  email text primary key,
+  role text not null default 'admin' check (role in ('admin')),
+  created_at timestamptz not null default now()
+);
+
+alter table public.admin_users enable row level security;
+drop policy if exists "Admins can view own admin record" on public.admin_users;
+create policy "Admins can view own admin record"
+  on public.admin_users for select
+  to authenticated
+  using (lower(email) = lower(coalesce(auth.jwt() ->> 'email', '')));
+
+create or replace function public.is_admin_user()
+returns boolean language sql stable security definer set search_path = public as $$
+  select
+    auth.role() = 'authenticated'
+    and (
+      not exists (select 1 from public.admin_users)
+      or exists (
+        select 1 from public.admin_users au
+        where lower(au.email) = lower(coalesce(auth.jwt() ->> 'email', ''))
+      )
+    );
+$$;
+grant execute on function public.is_admin_user() to anon, authenticated;
+
+create or replace function public.claim_initial_admin()
+returns text language plpgsql security definer set search_path = public as $$
+declare
+  caller_email text := lower(trim(coalesce(auth.jwt() ->> 'email', '')));
+begin
+  if auth.role() <> 'authenticated' or caller_email = '' then
+    raise exception 'Authentication required';
+  end if;
+  lock table public.admin_users in share row exclusive mode;
+  if exists (select 1 from public.admin_users) then
+    if exists (select 1 from public.admin_users where lower(email) = caller_email) then
+      return caller_email;
+    end if;
+    raise exception 'Admin allowlist is already locked to another account';
+  end if;
+  insert into public.admin_users (email, role) values (caller_email, 'admin');
+  return caller_email;
+end; $$;
+grant execute on function public.claim_initial_admin() to authenticated;
+
+drop policy if exists "Authenticated editor can read daily stats" on public.site_daily_stats;
+create policy "Authenticated editor can read daily stats"
+  on public.site_daily_stats for select to authenticated using (public.is_admin_user());
+
+drop policy if exists "Public can read published articles" on public.articles;
+create policy "Public can read published articles"
+  on public.articles for select using (status = 'published' or public.is_admin_user());
+drop policy if exists "Authenticated editor can insert articles" on public.articles;
+create policy "Authenticated editor can insert articles"
+  on public.articles for insert to authenticated with check (public.is_admin_user());
+drop policy if exists "Authenticated editor can update articles" on public.articles;
+create policy "Authenticated editor can update articles"
+  on public.articles for update to authenticated using (public.is_admin_user()) with check (public.is_admin_user());
+drop policy if exists "Authenticated editor can delete articles" on public.articles;
+create policy "Authenticated editor can delete articles"
+  on public.articles for delete to authenticated using (public.is_admin_user());
+
+drop policy if exists "Public can read active ads" on public.ads;
+create policy "Public can read active ads"
+  on public.ads for select using (active = true or public.is_admin_user());
+drop policy if exists "Authenticated editor can manage ads" on public.ads;
+create policy "Authenticated editor can manage ads"
+  on public.ads for all to authenticated using (public.is_admin_user()) with check (public.is_admin_user());
+
+drop policy if exists "Authenticated editor can update settings" on public.settings;
+create policy "Authenticated editor can update settings"
+  on public.settings for all to authenticated using (public.is_admin_user()) with check (public.is_admin_user());
+
+drop policy if exists "Authenticated editor can upload media" on storage.objects;
+create policy "Authenticated editor can upload media"
+  on storage.objects for insert to authenticated with check (bucket_id = 'media' and public.is_admin_user());
+drop policy if exists "Authenticated editor can update media" on storage.objects;
+create policy "Authenticated editor can update media"
+  on storage.objects for update to authenticated using (bucket_id = 'media' and public.is_admin_user());
+drop policy if exists "Authenticated editor can delete media" on storage.objects;
+create policy "Authenticated editor can delete media"
+  on storage.objects for delete to authenticated using (bucket_id = 'media' and public.is_admin_user());`;
+
 export const ANALYTICS_MIGRATION_SQL = `alter table public.articles add column if not exists views bigint not null default 0;
 alter table public.articles add column if not exists readers bigint not null default 0;
 alter table public.settings add column if not exists ga_measurement_id text not null default '';
@@ -570,7 +738,7 @@ alter table public.site_daily_stats enable row level security;
 drop policy if exists "Authenticated editor can read daily stats" on public.site_daily_stats;
 create policy "Authenticated editor can read daily stats"
   on public.site_daily_stats for select
-  to authenticated using (auth.role() = 'authenticated');
+  to authenticated using (public.is_admin_user());
 
 create or replace function public.record_article_read(
   aid uuid,
@@ -610,4 +778,5 @@ begin
       updated_at = now();
 end; $$;
 grant execute on function public.record_site_visit(boolean) to anon, authenticated;`;
+
 

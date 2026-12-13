@@ -125,9 +125,14 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
       // If pasted text also includes a non-Facebook news link, try fetching cover photo silently
       if (parsed.firstUrl && !isFacebookUrl(parsed.firstUrl) && !imageUrl) {
         try {
+          const sess = supabase ? (await supabase.auth.getSession()).data.session : null;
+          const reqHeaders: Record<string, string> = { "Content-Type": "application/json" };
+          if (sess?.access_token) {
+            reqHeaders.Authorization = `Bearer ${sess.access_token}`;
+          }
           const resp = await fetch("/api/import-news", {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: reqHeaders,
             body: JSON.stringify({ url: parsed.firstUrl }),
           });
           if (resp.ok) {
@@ -167,9 +172,14 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
 
     setImportingNews(true);
     try {
+      const sess = supabase ? (await supabase.auth.getSession()).data.session : null;
+      const reqHeaders: Record<string, string> = { "Content-Type": "application/json" };
+      if (sess?.access_token) {
+        reqHeaders.Authorization = `Bearer ${sess.access_token}`;
+      }
       const resp = await fetch("/api/import-news", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: reqHeaders,
         body: JSON.stringify({ url: raw }),
       });
 
@@ -178,6 +188,7 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
         title?: string;
         body?: string;
         tags?: string;
+        body_truncated?: boolean;
         image_url?: string | null;
         image_data_url?: string | null;
         error?: string;
@@ -247,14 +258,21 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
         detectCategoryFromText(`${cleaned.title}\n${cleaned.body}\n${mergedTags}`, categoryOptions);
       if (catHint) setCategory(catHint);
 
+      const bodyTruncated = Boolean(data.body_truncated);
       setImportFeedback({
-        ok: true,
-        text: hasImportedImage
+        ok: !bodyTruncated && hasImportedImage,
+        text: bodyTruncated
+          ? hasImportedImage
+            ? "শিরোনাম, ছবি ও হ্যাশট্যাগ বসেছে — তবে Facebook পুরো বিস্তারিত দেয়নি (অর্ধেক এসেছে)। Facebook পোস্টের পুরো লেখা কপি করে এখানে পেস্ট করুন!"
+            : "শিরোনাম ও হ্যাশট্যাগ বসেছে — তবে Facebook পুরো বিস্তারিত ও ছবি দেয়নি। পোস্টের পুরো লেখা কপি করে এখানে পেস্ট করুন ও ছবি যোগ করুন।"
+          : hasImportedImage
           ? "লিংক থেকে অপ্রয়োজনীয় লেখা বাদ দিয়ে সুন্দরভাবে শিরোনাম, খবর, ছবি ও হ্যাশট্যাগ বসানো হয়েছে!"
           : "শিরোনাম, খবর ও হ্যাশট্যাগ বসানো হয়েছে! এই লিংকে সরাসরি ছবি পাওয়া যায়নি—গ্যালারি থেকে বা কপি করে (Ctrl+V) ছবি যোগ করুন।",
       });
       onToast(
-        hasImportedImage
+        bodyTruncated
+          ? "শিরোনাম বসেছে — পুরো বিস্তারিত কপি করে পেস্ট করুন"
+          : hasImportedImage
           ? "লিংক থেকে খবর, ছবি ও হ্যাশট্যাগ বসানো হয়েছে"
           : "খবর ও হ্যাশট্যাগ বসানো হয়েছে (ছবি যোগ করুন)"
       );

@@ -393,6 +393,7 @@ export function serializeJsonLd(data: unknown): string {
 export function getSafeLink(raw?: string | null): string {
   const val = (raw || "").trim();
   if (!val) return "";
+  if (val.startsWith("//")) return "";
   if (val.startsWith("/")) {
     return val;
   }
@@ -416,11 +417,15 @@ export function getSafeLink(raw?: string | null): string {
 export function resolveMediaUrl(raw?: string | null): string | null {
   const val = String(raw || "").trim();
   if (!val) return null;
+  if (val.startsWith("//")) return null;
+  if (/^(?:javascript|vbscript):/i.test(val)) return null;
+  if (/^data:/i.test(val)) {
+    return /^data:image\/(?:png|jpe?g|webp|gif|avif);base64,/i.test(val) ? val : null;
+  }
   if (
     val.startsWith("http://") ||
     val.startsWith("https://") ||
     val.startsWith("/") ||
-    val.startsWith("data:") ||
     val.startsWith("blob:")
   ) {
     return val;

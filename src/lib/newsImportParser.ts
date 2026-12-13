@@ -229,6 +229,7 @@ function stripNoiseFromBlock(raw: string): string {
       .replace(TRAILING_BRAND_SUFFIX_RE, "")
       // Strip inline hashtags so they go cleanly to the SEO hashtag box instead of cluttering text
       .replace(/#[\p{L}\p{M}\p{N}_]{1,60}/gu, " ")
+      .replace(/\s*(?:See more|See less|আরও দেখুন|আরও পড়ুন|আরও পড়ুন)\s*$/iu, "")
       .replace(/\s*[|•·]+\s*$/g, "")
       .replace(/^\s*[|•·]+\s*/g, "")
       .replace(/\s{2,}/g, " ")

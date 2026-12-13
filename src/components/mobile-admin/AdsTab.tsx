@@ -1,7 +1,12 @@
 import React, { useEffect, useState } from "react";
 import { AdminAd, AdminAdSlot, supabase } from "../../lib/supabaseClient";
 import { CameraIcon } from "./AdminIcons";
-import { AD_SLOTS_ORDER, AD_SLOT_META, uploadImageToMediaBucket } from "./helpers";
+import {
+  AD_SLOTS_ORDER,
+  AD_SLOT_META,
+  isSafeHttpUrlInput,
+  uploadImageToMediaBucket,
+} from "./helpers";
 
 interface AdsTabProps {
   ads: AdminAd[];
@@ -81,6 +86,11 @@ export const AdsTab: React.FC<AdsTabProps> = ({ ads, onSaved, onToast }) => {
   const handleSaveSlot = async (slot: AdminAdSlot) => {
     if (!supabase) return;
     const draft = drafts[slot];
+    const cleanLink = draft.link.trim();
+    if (!isSafeHttpUrlInput(cleanLink, true)) {
+      onToast("বিজ্ঞাপনের লিংক অবশ্যই বৈধ http:// বা https:// হতে হবে");
+      return;
+    }
     const widthNum = Number.parseInt(draft.width, 10);
     const heightNum = Number.parseInt(draft.height, 10);
     const basePayload = {
@@ -89,7 +99,7 @@ export const AdsTab: React.FC<AdsTabProps> = ({ ads, onSaved, onToast }) => {
       image_url: draft.image_url,
       width: Number.isFinite(widthNum) && widthNum > 0 ? widthNum : null,
       height: Number.isFinite(heightNum) && heightNum > 0 ? heightNum : null,
-      link: draft.link.trim(),
+      link: cleanLink,
     };
 
     setSavingSlot(slot);

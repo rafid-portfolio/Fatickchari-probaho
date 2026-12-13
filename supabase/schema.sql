@@ -2,10 +2,13 @@
 -- দৈনিক ফটিকছড়ি প্রবাহ (Dainik Fatickchari Probaho) — Supabase Schema & RLS
 -- ============================================================================
 -- Run this SQL in your Supabase Dashboard -> SQL Editor.
--- IMPORTANT SECURITY STEP:
---   Go to Authentication -> Providers -> Email (or User Signups) and
---   TURN OFF "Allow new users to sign up", then manually create the single
---   editor account under Authentication -> Users.
+-- IMPORTANT SECURITY STEPS:
+--   1. Go to Authentication -> Providers -> Email (or User Signups) and
+--      TURN OFF "Allow new users to sign up", then manually create the single
+--      editor account under Authentication -> Users.
+--   2. After logging in once to Admin Panel -> Settings -> নিরাপত্তা কেন্দ্র,
+--      click "অ্যাডমিন অ্যাকাউন্ট লক করুন" (or insert your email into public.admin_users)
+--      so no other account can ever access Admin data or Storage.
 -- ============================================================================
 
 create extension if not exists "pgcrypto";
@@ -161,6 +164,7 @@ create table if not exists public.settings (
   ga_measurement_id text not null default '',
   ga_property_id text not null default '',
   site_url text not null default '',
+  google_site_verification text not null default '',
   updated_at timestamptz not null default now()
 );
 
@@ -170,11 +174,12 @@ alter table public.settings add column if not exists whatsapp text not null defa
 alter table public.settings add column if not exists ga_measurement_id text not null default '';
 alter table public.settings add column if not exists ga_property_id text not null default '';
 alter table public.settings add column if not exists site_url text not null default '';
+alter table public.settings add column if not exists google_site_verification text not null default '';
 
 insert into public.settings (
-  id, ticker, trending, categories, about, editor, address, email, phone, whatsapp, facebook, ga_measurement_id, ga_property_id, site_url
+  id, ticker, trending, categories, about, editor, address, email, phone, whatsapp, facebook, ga_measurement_id, ga_property_id, site_url, google_site_verification
 )
-values ('default', '', '', '', '', '', '', '', '', '', '', '', '', '')
+values ('default', '', '', '', '', '', '', '', '', '', '', '', '', '', '')
 on conflict (id) do nothing;
 
 -- Automatically keep updated_at fresh
@@ -205,10 +210,77 @@ before update on public.settings
 for each row execute function public.set_updated_at();
 
 -- ============================================================================
--- Row Level Security (RLS)
--- Public read of published articles, active ads, and settings.
--- Only authenticated users (your single editor account) can write.
+-- Admin Allowlist & Row Level Security (RLS)
+-- Only the verified editor email(s) listed in public.admin_users can write or
+-- read private drafts/analytics. Until admin_users is populated, the first
+-- verified editor can lock their email atomically via claim_initial_admin().
 -- ============================================================================
+
+create table if not exists public.admin_users (
+  email text primary key,
+  role text not null default 'admin' check (role in ('admin')),
+  created_at timestamptz not null default now()
+);
+
+alter table public.admin_users enable row level security;
+
+drop policy if exists "Admins can view own admin record" on public.admin_users;
+create policy "Admins can view own admin record"
+  on public.admin_users for select
+  to authenticated
+  using (lower(email) = lower(coalesce(auth.jwt() ->> 'email', '')));
+
+create or replace function public.is_admin_user()
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select
+    auth.role() = 'authenticated'
+    and (
+      not exists (select 1 from public.admin_users)
+      or exists (
+        select 1
+        from public.admin_users au
+        where lower(au.email) = lower(coalesce(auth.jwt() ->> 'email', ''))
+      )
+    );
+$$;
+
+grant execute on function public.is_admin_user() to anon, authenticated;
+
+create or replace function public.claim_initial_admin()
+returns text
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  caller_email text := lower(trim(coalesce(auth.jwt() ->> 'email', '')));
+begin
+  if auth.role() <> 'authenticated' or caller_email = '' then
+    raise exception 'Authentication required';
+  end if;
+
+  lock table public.admin_users in share row exclusive mode;
+
+  if exists (select 1 from public.admin_users) then
+    if exists (select 1 from public.admin_users where lower(email) = caller_email) then
+      return caller_email;
+    end if;
+    raise exception 'Admin allowlist is already locked to another account';
+  end if;
+
+  insert into public.admin_users (email, role)
+  values (caller_email, 'admin');
+
+  return caller_email;
+end;
+$$;
+
+grant execute on function public.claim_initial_admin() to authenticated;
 
 alter table public.articles enable row level security;
 alter table public.ads enable row level security;
@@ -219,45 +291,45 @@ drop policy if exists "Authenticated editor can read daily stats" on public.site
 create policy "Authenticated editor can read daily stats"
   on public.site_daily_stats for select
   to authenticated
-  using (auth.role() = 'authenticated');
+  using (public.is_admin_user());
 
 -- Articles policies
 drop policy if exists "Public can read published articles" on public.articles;
 create policy "Public can read published articles"
   on public.articles for select
-  using (status = 'published' or auth.role() = 'authenticated');
+  using (status = 'published' or public.is_admin_user());
 
 drop policy if exists "Authenticated editor can insert articles" on public.articles;
 create policy "Authenticated editor can insert articles"
   on public.articles for insert
   to authenticated
-  with check (auth.role() = 'authenticated');
+  with check (public.is_admin_user());
 
 drop policy if exists "Authenticated editor can update articles" on public.articles;
 create policy "Authenticated editor can update articles"
   on public.articles for update
   to authenticated
-  using (auth.role() = 'authenticated')
-  with check (auth.role() = 'authenticated');
+  using (public.is_admin_user())
+  with check (public.is_admin_user());
 
 drop policy if exists "Authenticated editor can delete articles" on public.articles;
 create policy "Authenticated editor can delete articles"
   on public.articles for delete
   to authenticated
-  using (auth.role() = 'authenticated');
+  using (public.is_admin_user());
 
 -- Ads policies
 drop policy if exists "Public can read active ads" on public.ads;
 create policy "Public can read active ads"
   on public.ads for select
-  using (active = true or auth.role() = 'authenticated');
+  using (active = true or public.is_admin_user());
 
 drop policy if exists "Authenticated editor can manage ads" on public.ads;
 create policy "Authenticated editor can manage ads"
   on public.ads for all
   to authenticated
-  using (auth.role() = 'authenticated')
-  with check (auth.role() = 'authenticated');
+  using (public.is_admin_user())
+  with check (public.is_admin_user());
 
 -- Settings policies
 drop policy if exists "Public can read site settings" on public.settings;
@@ -269,8 +341,8 @@ drop policy if exists "Authenticated editor can update settings" on public.setti
 create policy "Authenticated editor can update settings"
   on public.settings for all
   to authenticated
-  using (auth.role() = 'authenticated')
-  with check (auth.role() = 'authenticated');
+  using (public.is_admin_user())
+  with check (public.is_admin_user());
 
 -- ============================================================================
 -- Supabase Storage Bucket ("media") & Policies
@@ -298,16 +370,16 @@ drop policy if exists "Authenticated editor can upload media" on storage.objects
 create policy "Authenticated editor can upload media"
   on storage.objects for insert
   to authenticated
-  with check (bucket_id = 'media' and auth.role() = 'authenticated');
+  with check (bucket_id = 'media' and public.is_admin_user());
 
 drop policy if exists "Authenticated editor can update media" on storage.objects;
 create policy "Authenticated editor can update media"
   on storage.objects for update
   to authenticated
-  using (bucket_id = 'media' and auth.role() = 'authenticated');
+  using (bucket_id = 'media' and public.is_admin_user());
 
 drop policy if exists "Authenticated editor can delete media" on storage.objects;
 create policy "Authenticated editor can delete media"
   on storage.objects for delete
   to authenticated
-  using (bucket_id = 'media' and auth.role() = 'authenticated');
+  using (bucket_id = 'media' and public.is_admin_user());

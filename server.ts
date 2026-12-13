@@ -29,6 +29,43 @@ const VALID_PLACEMENTS: AdPlacement[] = [
   "article_inline",
 ];
 
+const AUTH_FAIL_WINDOW_MS = 5 * 60 * 1000;
+const AUTH_MAX_FAILS = 5;
+const authFailureMap = new Map<string, number[]>();
+
+function getReqIp(req: express.Request): string {
+  const xff = req.headers["x-forwarded-for"];
+  if (typeof xff === "string" && xff.trim()) {
+    return xff.split(",")[0].trim();
+  }
+  return req.ip || req.socket.remoteAddress || "unknown";
+}
+
+function isAuthRateLimited(ip: string): boolean {
+  const now = Date.now();
+  const list = (authFailureMap.get(ip) || []).filter((ts) => now - ts < AUTH_FAIL_WINDOW_MS);
+  authFailureMap.set(ip, list);
+  return list.length >= AUTH_MAX_FAILS;
+}
+
+function recordAuthFailure(ip: string): void {
+  const now = Date.now();
+  const list = (authFailureMap.get(ip) || []).filter((ts) => now - ts < AUTH_FAIL_WINDOW_MS);
+  list.push(now);
+  authFailureMap.set(ip, list);
+  if (authFailureMap.size > 500) {
+    for (const [k, items] of authFailureMap.entries()) {
+      if (items.every((ts) => now - ts >= AUTH_FAIL_WINDOW_MS)) {
+        authFailureMap.delete(k);
+      }
+    }
+  }
+}
+
+function clearAuthFailures(ip: string): void {
+  authFailureMap.delete(ip);
+}
+
 async function startServer() {
   const app = express();
   app.disable("x-powered-by");
@@ -115,25 +152,42 @@ async function startServer() {
   });
 
   app.post("/api/admin/bootstrap", (req, res) => {
+    const ip = getReqIp(req);
+    if (isAuthRateLimited(ip)) {
+      res.setHeader("Retry-After", "300");
+      return res.status(429).json({
+        error: "অতিরিক্ত ভুল চেষ্টার কারণে সাময়িকভাবে ব্লক করা হয়েছে। ৫ মিনিট পর চেষ্টা করুন।",
+      });
+    }
     const envPass = (process.env.ADMIN_PASSCODE || "").trim();
     const db = loadDatabase();
     if (envPass.length > 0 || db.adminAuth.passwordHash) {
+      recordAuthFailure(ip);
       return res.status(403).json({ error: "Admin password is already initialized." });
     }
     const password = typeof req.body?.password === "string" ? req.body.password : "";
-    if (password.length < 6 || password.length > 128) {
-      return res.status(400).json({ error: "Password must be between 6 and 128 characters." });
+    if (password.length < 8 || password.length > 128) {
+      return res.status(400).json({ error: "পাসওয়ার্ড কমপক্ষে ৮ অক্ষরের হতে হবে (সর্বোচ্চ ১২৮ অক্ষর)।" });
     }
     db.adminAuth = {
       passwordHash: hashPassword(password),
       updatedAt: new Date().toISOString(),
     };
     saveDatabase(db);
+    clearAuthFailures(ip);
     const { token, expiresAt } = issueAdminToken();
     return res.json({ token, expiresAt });
   });
 
   app.post("/api/admin/login", (req, res) => {
+    const ip = getReqIp(req);
+    if (isAuthRateLimited(ip)) {
+      res.setHeader("Retry-After", "300");
+      return res.status(429).json({
+        error: "অতিরিক্ত ভুল পাসওয়ার্ডের কারণে সাময়িকভাবে লক করা হয়েছে। ৫ মিনিট পর আবার চেষ্টা করুন।",
+      });
+    }
+
     const password = typeof req.body?.password === "string" ? req.body.password : "";
     if (!password) {
       return res.status(400).json({ error: "Password is required." });
@@ -151,9 +205,11 @@ async function startServer() {
     }
 
     if (!valid) {
+      recordAuthFailure(ip);
       return res.status(401).json({ error: "ভুল অ্যাডমিন পাসওয়ার্ড।" });
     }
 
+    clearAuthFailures(ip);
     const { token, expiresAt } = issueAdminToken();
     return res.json({ token, expiresAt });
   });
@@ -495,8 +551,8 @@ async function startServer() {
     }
   });
 
-  // Direct template package downloads for deploying standalone Next.js Website & Admin PWA
-  app.get("/api/download/admin-panel.zip", async (_req, res) => {
+  // Direct template package downloads for deploying standalone Next.js Website & Admin PWA (admin-only)
+  app.get("/api/download/admin-panel.zip", requireAdmin, async (_req, res) => {
     try {
       const buffer = await buildAdminZipBuffer();
       res.setHeader("Content-Type", "application/zip");
@@ -512,7 +568,7 @@ async function startServer() {
     }
   });
 
-  app.get("/api/download/website.zip", async (_req, res) => {
+  app.get("/api/download/website.zip", requireAdmin, async (_req, res) => {
     try {
       const buffer = await buildWebsiteZipBuffer();
       res.setHeader("Content-Type", "application/zip");

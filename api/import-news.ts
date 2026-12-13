@@ -1,12 +1,84 @@
+import crypto from "crypto";
+import dns from "dns/promises";
+import net from "net";
+
 interface VercelReq {
   method?: string;
   body?: unknown;
+  headers?: Record<string, string | string[] | undefined>;
+  ip?: string;
+  socket?: { remoteAddress?: string };
 }
 
 interface VercelRes {
   status: (code: number) => VercelRes;
   setHeader: (name: string, value: string) => void;
   json: (data: unknown) => void;
+}
+
+const RATE_WINDOW_MS = 60_000;
+const RATE_MAX_REQ = 25;
+const importRateMap = new Map<string, number[]>();
+
+function getEnvVar(key: string): string {
+  const proc = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process;
+  return (proc?.env?.[key] || "").trim();
+}
+
+function getHeaderSingle(req: VercelReq, name: string): string {
+  const raw = req.headers?.[name] ?? req.headers?.[name.toLowerCase()];
+  if (Array.isArray(raw)) return String(raw[0] || "").trim();
+  return String(raw || "").trim();
+}
+
+function getClientIp(req: VercelReq): string {
+  const xff = getHeaderSingle(req, "x-forwarded-for");
+  if (xff) return xff.split(",")[0].trim();
+  return req.ip || req.socket?.remoteAddress || "unknown";
+}
+
+function checkRateLimit(key: string): boolean {
+  const now = Date.now();
+  const prev = importRateMap.get(key) || [];
+  const recent = prev.filter((ts) => now - ts < RATE_WINDOW_MS);
+  if (recent.length >= RATE_MAX_REQ) {
+    importRateMap.set(key, recent);
+    return false;
+  }
+  recent.push(now);
+  importRateMap.set(key, recent);
+  if (importRateMap.size > 500) {
+    for (const [k, list] of importRateMap.entries()) {
+      if (list.every((ts) => now - ts >= RATE_WINDOW_MS)) {
+        importRateMap.delete(k);
+      }
+    }
+  }
+  return true;
+}
+
+function isBlockedIpAddress(ip: string): boolean {
+  const clean = ip.replace(/^\[|\]$/g, "").replace(/^::ffff:/i, "").toLowerCase();
+  if (!clean) return true;
+  if (clean === "::1" || clean === "::" || /^(fc|fd|fe80):/i.test(clean)) return true;
+  if (net.isIPv4(clean)) {
+    const parts = clean.split(".").map(Number);
+    if (parts.length !== 4 || parts.some((n) => Number.isNaN(n))) return true;
+    const [a, b] = parts;
+    if (
+      a === 0 ||
+      a === 10 ||
+      a === 127 ||
+      (a === 100 && b >= 64 && b <= 127) ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      a >= 224
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function isBlockedPrivateHost(hostname: string): boolean {
@@ -22,23 +94,170 @@ function isBlockedPrivateHost(hostname: string): boolean {
   ) {
     return true;
   }
-  const ipv4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
-  if (ipv4) {
-    const a = Number(ipv4[1]);
-    const b = Number(ipv4[2]);
-    if (
-      a === 10 ||
-      a === 127 ||
-      a === 0 ||
-      (a === 169 && b === 254) ||
-      (a === 172 && b >= 16 && b <= 31) ||
-      (a === 192 && b === 168)
-    ) {
-      return true;
+  if (net.isIP(host)) {
+    return isBlockedIpAddress(host);
+  }
+  return false;
+}
+
+async function assertSafeOutboundUrl(urlStr: string): Promise<URL> {
+  const parsed = new URL(urlStr);
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error("Unsupported protocol");
+  }
+  if (isBlockedPrivateHost(parsed.hostname)) {
+    throw new Error("Blocked host");
+  }
+  try {
+    const records = await dns.lookup(parsed.hostname, { all: true });
+    for (const rec of records) {
+      if (isBlockedIpAddress(rec.address)) {
+        throw new Error("Blocked resolved IP");
+      }
+    }
+  } catch (err) {
+    if (err instanceof Error && err.message.startsWith("Blocked")) {
+      throw err;
+    }
+    // Allow if DNS lookup is mocked/handled by environment fetch
+  }
+  return parsed;
+}
+
+async function safeFetchWithRedirectCheck(
+  urlStr: string,
+  init: RequestInit,
+  maxRedirects = 4
+): Promise<Response> {
+  let currentUrl = urlStr;
+  for (let hop = 0; hop <= maxRedirects; hop++) {
+    await assertSafeOutboundUrl(currentUrl);
+    const resp = await fetch(currentUrl, {
+      ...init,
+      redirect: "manual",
+    });
+    if (resp.status >= 300 && resp.status < 400) {
+      const loc = resp.headers.get("location");
+      if (!loc) return resp;
+      const nextUrl = new URL(loc, currentUrl).toString();
+      await assertSafeOutboundUrl(nextUrl);
+      currentUrl = nextUrl;
+      continue;
+    }
+    if (!resp.url) {
+      Object.defineProperty(resp, "url", { value: currentUrl, configurable: true });
+    }
+    return resp;
+  }
+  throw new Error("Too many redirects");
+}
+
+async function verifyAdminRequestAuth(req: VercelReq): Promise<{ ok: boolean; status: number; error?: string }> {
+  const authHeader = getHeaderSingle(req, "authorization");
+  if (!authHeader.startsWith("Bearer ")) {
+    return { ok: false, status: 401, error: "অননুমোদিত অনুরোধ। দয়া করে অ্যাডমিন প্যানেলে লগইন করুন।" };
+  }
+  const token = authHeader.slice(7).trim();
+  if (!token) {
+    return { ok: false, status: 401, error: "অবৈধ সেশন টোকেন।" };
+  }
+
+  // Allow server HMAC session token if SESSION_SECRET is present
+  const sessionSecret = getEnvVar("SESSION_SECRET");
+  if (sessionSecret.length >= 16 && token.includes(".") && token.split(".").length === 2) {
+    const [payload, sig] = token.split(".");
+    const expectedSig = crypto.createHmac("sha256", sessionSecret).update(payload).digest("base64url");
+    const a = Buffer.from(sig, "utf8");
+    const b = Buffer.from(expectedSig, "utf8");
+    if (a.length === b.length && crypto.timingSafeEqual(a, b)) {
+      try {
+        const decoded = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as {
+          role?: string;
+          exp?: number;
+        };
+        if (decoded.exp && decoded.exp > Date.now() && decoded.role === "admin") {
+          return { ok: true, status: 200 };
+        }
+      } catch {
+        // Fall through to Supabase JWT verification
+      }
     }
   }
-  if (/^(fc|fd|fe80):/i.test(host)) return true;
-  return false;
+
+  const sbUrl = (getEnvVar("VITE_SUPABASE_URL") || getEnvVar("NEXT_PUBLIC_SUPABASE_URL")).replace(/\/+$/, "");
+  const sbKey = getEnvVar("VITE_SUPABASE_ANON_KEY") || getEnvVar("NEXT_PUBLIC_SUPABASE_ANON_KEY");
+
+  if (!sbUrl || !sbKey) {
+    // Allow local dev fallback only if neither Supabase nor Express auth is configured
+    return { ok: false, status: 401, error: "অ্যাডমিন যাচাইকরণ কনফিগার করা নেই।" };
+  }
+
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3500);
+    try {
+      const resp = await fetch(`${sbUrl}/auth/v1/user`, {
+        method: "GET",
+        headers: {
+          apikey: sbKey,
+          Authorization: `Bearer ${token}`,
+        },
+        signal: controller.signal,
+      });
+      if (!resp.ok) {
+        return { ok: false, status: 401, error: "সেশনের মেয়াদ শেষ হয়েছে। আবার লগইন করুন।" };
+      }
+      const userData = (await resp.json()) as { email?: string; role?: string };
+      const userEmail = String(userData?.email || "").trim().toLowerCase();
+      if (!userEmail) {
+        return { ok: false, status: 403, error: "অবৈধ অ্যাডমিন অ্যাকাউন্ট।" };
+      }
+
+      const allowRaw =
+        getEnvVar("ADMIN_EMAIL") ||
+        getEnvVar("ALLOWED_ADMIN_EMAILS") ||
+        getEnvVar("VITE_ADMIN_EMAIL");
+      if (allowRaw) {
+        const allowed = allowRaw
+          .split(",")
+          .map((e) => e.trim().toLowerCase())
+          .filter(Boolean);
+        if (allowed.length > 0 && !allowed.includes(userEmail)) {
+          return { ok: false, status: 403, error: "এই ইমেইলটি অ্যাডমিন হিসেবে অনুমোদিত নয়।" };
+        }
+      }
+
+      // Check database admin_users allowlist using caller's JWT if table exists
+      const allowRes = await fetch(
+        `${sbUrl}/rest/v1/admin_users?select=email&limit=10`,
+        {
+          method: "GET",
+          headers: {
+            apikey: sbKey,
+            Authorization: `Bearer ${token}`,
+          },
+          signal: controller.signal,
+        }
+      ).catch(() => null);
+      if (allowRes && allowRes.ok) {
+        const rows = (await allowRes.json()) as Array<{ email?: string }>;
+        if (Array.isArray(rows) && rows.length > 0) {
+          const matched = rows.some(
+            (r) => String(r.email || "").trim().toLowerCase() === userEmail
+          );
+          if (!matched) {
+            return { ok: false, status: 403, error: "এই অ্যাকাউন্টটির অ্যাডমিন অনুমতি নেই।" };
+          }
+        }
+      }
+
+      return { ok: true, status: 200 };
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch {
+    return { ok: false, status: 401, error: "অ্যাডমিন যাচাই করা যায়নি।" };
+  }
 }
 
 function isFacebookHostname(hostname: string): boolean {
@@ -206,49 +425,145 @@ function extractJsonLdNews(html: string): { title?: string; body?: string; image
 
 function extractFacebookEmbeddedPost(html: string): { text: string; image: string } {
   let bestText = "";
+  let bestPriority = 0;
   let bestImage = "";
 
-  // Check JSON-encoded message/story blocks Facebook embeds in public SSR HTML
+  const considerText = (raw: string, priority: number) => {
+    const clean = String(raw || "").trim();
+    if (clean.length < 20 || isFacebookBoilerplateText(clean)) return;
+    if (
+      priority > bestPriority ||
+      (priority === bestPriority && clean.length > bestText.length) ||
+      (clean.length > bestText.length + 80 && !/(?:\.\.\.|…)$/.test(clean))
+    ) {
+      bestText = clean;
+      bestPriority = priority;
+    }
+  };
+
+  const considerImage = (raw: string) => {
+    if (bestImage) return;
+    const clean = decodeHtmlEntities(String(raw || "").trim());
+    if (
+      clean &&
+      /^https?:\/\//i.test(clean) &&
+      !isPlaceholderImageUrl(clean) &&
+      !/s\d{2}x\d{2}|p\d{2}x\d{2}/i.test(clean)
+    ) {
+      bestImage = clean;
+    }
+  };
+
+  // 1. Parse Facebook <script type="application/json"> Relay SSR payloads cleanly
+  const scriptMatches = html.matchAll(
+    /<script[^>]+type=["']application\/json["'][^>]*>([\s\S]*?)<\/script>/gi
+  );
+  for (const sm of scriptMatches) {
+    const rawJson = sm[1]?.trim();
+    if (!rawJson || rawJson.length < 30 || rawJson.length > 900_000) continue;
+    try {
+      const parsed = JSON.parse(rawJson) as unknown;
+      const walk = (node: unknown, depth: number, inStory: boolean, inComments: boolean) => {
+        if (!node || typeof node !== "object" || depth > 28) return;
+        if (Array.isArray(node)) {
+          for (let i = 0; i < node.length && i < 60; i++) {
+            walk(node[i], depth + 1, inStory, inComments);
+          }
+          return;
+        }
+        const rec = node as Record<string, unknown>;
+
+        if (
+          !inComments &&
+          rec.message &&
+          typeof rec.message === "object" &&
+          typeof (rec.message as Record<string, unknown>).text === "string"
+        ) {
+          considerText(
+            String((rec.message as Record<string, unknown>).text),
+            inStory ? 2 : 1
+          );
+        }
+
+        if (typeof rec.playable_video_thumbnail_url === "string") {
+          considerImage(rec.playable_video_thumbnail_url);
+        }
+        if (typeof rec.full_picture === "string") {
+          considerImage(rec.full_picture);
+        }
+        if (typeof rec.og_image_url === "string") {
+          considerImage(rec.og_image_url);
+        }
+        for (const imgKey of ["preferred_thumbnail", "thumbnailImage", "photo_image", "viewer_image"]) {
+          const holder = rec[imgKey] as Record<string, unknown> | undefined;
+          if (holder && typeof holder === "object") {
+            const directUri = holder.uri;
+            const nestedUri = (holder.image as Record<string, unknown> | undefined)?.uri;
+            if (typeof directUri === "string") considerImage(directUri);
+            if (typeof nestedUri === "string") considerImage(nestedUri);
+          }
+        }
+        if (
+          rec.image &&
+          typeof rec.image === "object" &&
+          typeof (rec.image as Record<string, unknown>).uri === "string"
+        ) {
+          const uri = String((rec.image as Record<string, unknown>).uri);
+          if (/scontent|fbcdn/i.test(uri)) considerImage(uri);
+        }
+
+        for (const [k, v] of Object.entries(rec)) {
+          if (!v || typeof v !== "object") continue;
+          const nextInComments =
+            inComments ||
+            /^(?:comments|display_comments|comment_list_renderer|feedback|ufi_renderer)$/i.test(k);
+          const nextInStory =
+            inStory || /^(?:comet_sections|creation_story|story|attached_story)$/i.test(k);
+          walk(v, depth + 1, nextInStory, nextInComments);
+        }
+      };
+      walk(parsed, 0, false, false);
+    } catch {
+      // Ignore non-JSON script blocks
+    }
+  }
+
+  // 2. Regex fallback across all inline message blocks (handles non-strict-JSON script payloads)
   const textPatterns = [
-    /"comet_sections"[\s\S]{0,600}?"message"\s*:\s*\{"(?:__typename"[^}]*,)?\s*"text"\s*:\s*"((?:\\.|[^"\\]){12,6000})"/i,
-    /"creation_story"[\s\S]{0,600}?"message"\s*:\s*\{"text"\s*:\s*"((?:\\.|[^"\\]){12,6000})"/i,
-    /"message"\s*:\s*\{"text"\s*:\s*"((?:\\.|[^"\\]){15,6000})"/i,
+    /"message"\s*:\s*\{[^{}]{0,500}"text"\s*:\s*"((?:\\.|[^"\\]){20,12000})"/gi,
+    /"comet_sections"[\s\S]{0,900}?"text"\s*:\s*"((?:\\.|[^"\\]){20,12000})"/gi,
   ];
   for (const re of textPatterns) {
-    const m = html.match(re);
-    if (m && m[1]) {
+    for (const m of html.matchAll(re)) {
+      if (!m[1]) continue;
       try {
         const decoded = JSON.parse(`"${m[1]}"`) as string;
-        if (decoded && decoded.trim().length > bestText.length) {
-          bestText = decoded.trim();
-        }
+        considerText(decoded, 1);
       } catch {
         // Ignore decode failure
       }
     }
   }
 
-  const imgPatterns = [
-    /"playable_video_thumbnail_url"\s*:\s*"((?:\\.|[^"\\]){10,1500})"/i,
-    /"preferred_thumbnail"\s*:\s*\{"image"\s*:\s*\{"uri"\s*:\s*"((?:\\.|[^"\\]){10,1500})"/i,
-    /"thumbnailImage"\s*:\s*\{"uri"\s*:\s*"((?:\\.|[^"\\]){10,1500})"/i,
-    /"photo_image"\s*:\s*\{"uri"\s*:\s*"((?:\\.|[^"\\]){10,1500})"/i,
-    /"viewer_image"\s*:\s*\{"uri"\s*:\s*"((?:\\.|[^"\\]){10,1500})"/i,
-    /"full_picture"\s*:\s*"((?:\\.|[^"\\]){10,1500})"/i,
-    /"og_image_url"\s*:\s*"((?:\\.|[^"\\]){10,1500})"/i,
-    /"image"\s*:\s*\{"uri"\s*:\s*"(https?:\\\/\\\/scontent[^"]{10,1500})"/i,
-  ];
-  for (const re of imgPatterns) {
-    const m = html.match(re);
-    if (m && m[1]) {
-      try {
-        const decoded = decodeHtmlEntities(JSON.parse(`"${m[1]}"`) as string);
-        if (decoded && /^https?:\/\//i.test(decoded) && !isPlaceholderImageUrl(decoded)) {
-          bestImage = decoded;
-          break;
+  if (!bestImage) {
+    const imgPatterns = [
+      /"playable_video_thumbnail_url"\s*:\s*"((?:\\.|[^"\\]){10,1500})"/i,
+      /"preferred_thumbnail"\s*:\s*\{"image"\s*:\s*\{"uri"\s*:\s*"((?:\\.|[^"\\]){10,1500})"/i,
+      /"thumbnailImage"\s*:\s*\{"uri"\s*:\s*"((?:\\.|[^"\\]){10,1500})"/i,
+      /"photo_image"\s*:\s*\{"uri"\s*:\s*"((?:\\.|[^"\\]){10,1500})"/i,
+      /"viewer_image"\s*:\s*\{"uri"\s*:\s*"((?:\\.|[^"\\]){10,1500})"/i,
+      /"full_picture"\s*:\s*"((?:\\.|[^"\\]){10,1500})"/i,
+      /"og_image_url"\s*:\s*"((?:\\.|[^"\\]){10,1500})"/i,
+      /"image"\s*:\s*\{"uri"\s*:\s*"(https?:\\\/\\\/scontent[^"]{10,1500})"/i,
+    ];
+    for (const re of imgPatterns) {
+      const m = html.match(re);
+      if (m && m[1]) {
+        try {
+          considerImage(JSON.parse(`"${m[1]}"`) as string);
+        } catch {
+          // Ignore decode failure
         }
-      } catch {
-        // Ignore decode failure
       }
     }
   }
@@ -353,6 +668,7 @@ function stripNoiseServer(raw: string): string {
     line = line
       .replace(TRAILING_BRAND_SUFFIX_RE, "")
       .replace(/#[\p{L}\p{M}\p{N}_]{1,60}/gu, " ")
+      .replace(/\s*(?:See more|See less|আরও দেখুন|আরও পড়ুন|আরও পড়ুন)\s*$/iu, "")
       .replace(/\s*[|•·]+\s*$/g, "")
       .replace(/^\s*[|•·]+\s*/g, "")
       .replace(/\s{2,}/g, " ")
@@ -454,9 +770,8 @@ async function fetchAndParseUrl(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const response = await fetch(urlStr, {
+    const response = await safeFetchWithRedirectCheck(urlStr, {
       method: "GET",
-      redirect: "follow",
       signal: controller.signal,
       headers,
     });
@@ -537,12 +852,11 @@ async function fetchAndParseUrl(
 
 async function fetchFacebookPluginFallback(urlStr: string): Promise<ExtractedHtmlNews | null> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 3500);
+  const timer = setTimeout(() => controller.abort(), 3600);
   try {
     const pluginUrl = `https://www.facebook.com/plugins/post.php?href=${encodeURIComponent(urlStr)}&show_text=true&width=500`;
-    const resp = await fetch(pluginUrl, {
+    const resp = await safeFetchWithRedirectCheck(pluginUrl, {
       method: "GET",
-      redirect: "follow",
       signal: controller.signal,
       headers: {
         "User-Agent":
@@ -553,20 +867,30 @@ async function fetchFacebookPluginFallback(urlStr: string): Promise<ExtractedHtm
     });
     if (!resp.ok) return null;
     const html = (await resp.text()).slice(0, 800_000);
-    if (isFacebookBoilerplateText(stripHtmlTags(html.slice(0, 4000)))) {
+
+    // Check explicit unavailable post notices in plugin body before parsing <p> tags
+    if (
+      /this facebook post is no longer available|post isn['’]?t available|may have been removed/i.test(
+        html
+      )
+    ) {
       return null;
     }
 
-    const pMatches = html.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/gi);
+    const userContentMatch = html.match(
+      /<div[^>]+class=["'][^"']*(?:userContent|_5pbx)[^"']*["'][^>]*>([\s\S]*?)<\/div>/i
+    );
+    const pScope = userContentMatch ? userContentMatch[1] : html;
+    const pMatches = pScope.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/gi);
     const parts: string[] = [];
     for (const m of pMatches) {
       const clean = stripHtmlTags(m[1]);
       if (clean && !isFacebookBoilerplateText(clean)) {
         parts.push(clean);
       }
-      if (parts.length >= 12) break;
+      if (parts.length >= 20) break;
     }
-    const text = parts.join("\n\n").trim();
+    const text = (parts.length > 0 ? parts.join("\n\n") : userContentMatch ? stripHtmlTags(userContentMatch[1]) : "").trim();
     if (!text || isFacebookBoilerplateText(text)) return null;
 
     let imageUrl: string | null = null;
@@ -597,11 +921,19 @@ async function fetchFacebookPluginFallback(urlStr: string): Promise<ExtractedHtm
   }
 }
 
+function isTruncatedSnippet(text: string): boolean {
+  const t = String(text || "").trim();
+  if (!t) return true;
+  if (/(?:\.\.\.|…)\s*$/.test(t)) return true;
+  if (t.length < 180) return true;
+  return false;
+}
+
 async function fetchFacebookMicrolinkFallback(urlStr: string): Promise<ExtractedHtmlNews | null> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 3500);
   try {
-    const resp = await fetch(
+    const resp = await safeFetchWithRedirectCheck(
       `https://api.microlink.io/?url=${encodeURIComponent(urlStr)}`,
       { signal: controller.signal }
     );
@@ -669,9 +1001,8 @@ async function fetchImageAsDataUrl(imageUrl: string, preferCrawlerUa: boolean): 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 3500);
     try {
-      const resp = await fetch(imageUrl, {
+      const resp = await safeFetchWithRedirectCheck(imageUrl, {
         method: "GET",
-        redirect: "follow",
         signal: controller.signal,
         headers: {
           "User-Agent": ua,
@@ -716,8 +1047,29 @@ async function fetchImageAsDataUrl(imageUrl: string, preferCrawlerUa: boolean): 
 }
 
 export default async function handler(req: VercelReq, res: VercelRes) {
+  res.setHeader("Cache-Control", "no-store");
+
   if (req.method !== "POST") {
     res.status(405).json({ ok: false, error: "Method not allowed" });
+    return;
+  }
+
+  const clientIp = getClientIp(req);
+  if (!checkRateLimit(clientIp)) {
+    res.setHeader("Retry-After", "60");
+    res.status(429).json({
+      ok: false,
+      error: "অতিরিক্ত অনুরোধ পাঠানো হয়েছে। অনুগ্রহ করে ১ মিনিট পর আবার চেষ্টা করুন।",
+    });
+    return;
+  }
+
+  const authCheck = await verifyAdminRequestAuth(req);
+  if (!authCheck.ok) {
+    res.status(authCheck.status).json({
+      ok: false,
+      error: authCheck.error || "অননুমোদিত অনুরোধ।",
+    });
     return;
   }
 
@@ -776,28 +1128,33 @@ export default async function handler(req: VercelReq, res: VercelRes) {
       if (!cleanTitle && !cleanBody) return;
 
       if (!extracted.rawTitle && cleanTitle) extracted.rawTitle = cleanTitle;
-      if (!extracted.rawBody && cleanBody) extracted.rawBody = cleanBody;
-      else if (cleanBody && cleanBody.length > extracted.rawBody.length + 20) {
+      if (!extracted.rawBody && cleanBody) {
         extracted.rawBody = cleanBody;
+      } else if (cleanBody) {
+        const curTruncated = /(?:\.\.\.|…)\s*$/.test(extracted.rawBody.trim());
+        const nextTruncated = /(?:\.\.\.|…)\s*$/.test(cleanBody.trim());
+        if (
+          (curTruncated && !nextTruncated && cleanBody.length >= 60) ||
+          cleanBody.length > extracted.rawBody.length + 20
+        ) {
+          extracted.rawBody = cleanBody;
+        }
       }
       if (!extracted.imageUrl && next.imageUrl) extracted.imageUrl = next.imageUrl;
       if (next.finalUrl && !next.finalUrl.includes("/login")) extracted.finalUrl = next.finalUrl;
     };
 
+    const hasFullContent = () =>
+      Boolean(
+        (extracted.rawTitle || extracted.rawBody) &&
+          extracted.imageUrl &&
+          !isTruncatedSnippet(extracted.rawBody)
+      );
+
     if (isFb) {
       const strategies: Array<Record<string, string>> = [
         {
           "User-Agent": "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)",
-          Accept: "text/html,application/xhtml+xml",
-          "Accept-Language": "bn-BD,bn;q=0.9,en;q=0.8",
-        },
-        {
-          "User-Agent": "TelegramBot (like TwitterBot)",
-          Accept: "text/html,application/xhtml+xml",
-          "Accept-Language": "bn-BD,bn;q=0.9,en;q=0.8",
-        },
-        {
-          "User-Agent": "WhatsApp/2.24.21.79 A",
           Accept: "text/html,application/xhtml+xml",
           "Accept-Language": "bn-BD,bn;q=0.9,en;q=0.8",
         },
@@ -811,6 +1168,16 @@ export default async function handler(req: VercelReq, res: VercelRes) {
           "Sec-Fetch-Site": "none",
           "Upgrade-Insecure-Requests": "1",
         },
+        {
+          "User-Agent": "TelegramBot (like TwitterBot)",
+          Accept: "text/html,application/xhtml+xml",
+          "Accept-Language": "bn-BD,bn;q=0.9,en;q=0.8",
+        },
+        {
+          "User-Agent": "WhatsApp/2.24.21.79 A",
+          Accept: "text/html,application/xhtml+xml",
+          "Accept-Language": "bn-BD,bn;q=0.9,en;q=0.8",
+        },
       ];
 
       let resolvedCanonicalUrl: string | null = null;
@@ -821,7 +1188,7 @@ export default async function handler(req: VercelReq, res: VercelRes) {
           resolvedCanonicalUrl = attempt.unwrappedNextUrl;
         }
         mergeExtracted(attempt);
-        if ((extracted.rawTitle || extracted.rawBody) && extracted.imageUrl) {
+        if (hasFullContent()) {
           break;
         }
       }
@@ -830,24 +1197,25 @@ export default async function handler(req: VercelReq, res: VercelRes) {
       if (
         resolvedCanonicalUrl &&
         resolvedCanonicalUrl !== targetUrl.toString() &&
-        (!(extracted.rawTitle || extracted.rawBody) || !extracted.imageUrl)
+        !hasFullContent()
       ) {
         for (const hdrs of strategies.slice(0, 2)) {
           const attempt = await fetchAndParseUrl(resolvedCanonicalUrl, hdrs, true, 3000);
           mergeExtracted(attempt);
-          if ((extracted.rawTitle || extracted.rawBody) && extracted.imageUrl) {
+          if (hasFullContent()) {
             break;
           }
         }
       }
 
-      if (!(extracted.rawTitle || extracted.rawBody) || !extracted.imageUrl) {
-        const pluginUrl = resolvedCanonicalUrl || targetUrl.toString();
+      // Always try plugins/post.php if body is still missing or truncated with "..."
+      if (!hasFullContent()) {
+        const pluginUrl = resolvedCanonicalUrl || extracted.finalUrl || targetUrl.toString();
         const pluginRes = await fetchFacebookPluginFallback(pluginUrl);
         mergeExtracted(pluginRes);
       }
 
-      if (!extracted.rawTitle || !extracted.imageUrl) {
+      if (!extracted.rawTitle || !extracted.imageUrl || isTruncatedSnippet(extracted.rawBody)) {
         const micro = await fetchFacebookMicrolinkFallback(resolvedCanonicalUrl || targetUrl.toString());
         mergeExtracted(micro);
       }
@@ -898,12 +1266,15 @@ export default async function handler(req: VercelReq, res: VercelRes) {
       ? await fetchImageAsDataUrl(extracted.imageUrl, isFb)
       : null;
 
+    const bodyTruncated = isFb && /(?:\.\.\.|…)\s*$/.test(extracted.rawBody.trim());
+
     res.setHeader("Cache-Control", "no-store");
     res.status(200).json({
       ok: true,
       title: cleaned.title,
       body: cleaned.body,
       tags: cleaned.tags,
+      body_truncated: bodyTruncated,
       image_url: extracted.imageUrl,
       image_data_url: imageDataUrl,
       source_url: extracted.finalUrl,

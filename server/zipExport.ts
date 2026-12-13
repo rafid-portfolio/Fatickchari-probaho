@@ -2242,7 +2242,14 @@ export async function POST(req: NextRequest) {
     },
   };
 
-  await handleImportNews({ method: "POST", body: payload }, fakeRes);
+  await handleImportNews(
+    {
+      method: "POST",
+      body: payload,
+      headers: Object.fromEntries(req.headers.entries()),
+    },
+    fakeRes
+  );
   return NextResponse.json(responseBody, { status: statusCode, headers });
 }
 `

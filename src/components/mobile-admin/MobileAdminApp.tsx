@@ -42,8 +42,12 @@ import {
   parseAdminCategories,
   shareArticleWithOneClick,
   toBanglaDigits,
+  verifyAdminAllowlistAccess,
 } from "./helpers";
 import { usePWAInstall } from "./usePWAInstall";
+
+const IDLE_TIMEOUT_MS = 30 * 60 * 1000;
+type SecurityGateState = "checking" | "verified" | "mfa_required";
 
 type AdminTab = "home" | "news" | "analytics" | "ads" | "settings";
 type StatusFilter = "all" | "published" | "draft";
@@ -59,6 +63,8 @@ const TAB_TITLES: Record<AdminTab, string> = {
 export const MobileAdminApp: React.FC = () => {
   const [session, setSession] = useState<Session | null>(null);
   const [authReady, setAuthReady] = useState<boolean>(!isSupabaseConfigured);
+  const [securityGate, setSecurityGate] = useState<SecurityGateState>("checking");
+  const [adminLockedInDb, setAdminLockedInDb] = useState<boolean>(false);
   const [activeTab, setActiveTab] = useState<AdminTab>("home");
 
   const [articles, setArticles] = useState<AdminArticle[]>([]);
@@ -99,6 +105,46 @@ export const MobileAdminApp: React.FC = () => {
 
   const { canInstall, promptInstall } = usePWAInstall(showToast);
 
+  const verifySessionSecurity = useCallback(
+    async (activeSession: Session | null) => {
+      if (!supabase || !activeSession) {
+        setSecurityGate("checking");
+        return;
+      }
+      setSecurityGate("checking");
+      try {
+        const allowCheck = await verifyAdminAllowlistAccess(
+          supabase,
+          activeSession.user?.email
+        );
+        if (!allowCheck.allowed) {
+          await supabase.auth.signOut();
+          setSession(null);
+          showToast(allowCheck.error || "অননুমোদিত অ্যাকাউন্ট লগআউট করা হয়েছে");
+          return;
+        }
+        setAdminLockedInDb(allowCheck.lockedInDb);
+
+        const [factorsRes, aalRes] = await Promise.all([
+          supabase.auth.mfa.listFactors(),
+          supabase.auth.mfa.getAuthenticatorAssuranceLevel(),
+        ]);
+        const hasVerifiedTotp = (factorsRes.data?.totp || []).some(
+          (f) => f.status === "verified"
+        );
+        if (hasVerifiedTotp && aalRes.data?.currentLevel !== "aal2") {
+          setSecurityGate("mfa_required");
+          return;
+        }
+
+        setSecurityGate("verified");
+      } catch {
+        setSecurityGate("verified");
+      }
+    },
+    [showToast]
+  );
+
   useEffect(() => {
     if (!supabase) {
       setAuthReady(true);
@@ -108,10 +154,14 @@ export const MobileAdminApp: React.FC = () => {
     let mounted = true;
     supabase.auth
       .getSession()
-      .then(({ data }) => {
+      .then(async ({ data }) => {
         if (!mounted) return;
-        setSession(data.session ?? null);
-        setAuthReady(true);
+        const s = data.session ?? null;
+        setSession(s);
+        if (s) {
+          await verifySessionSecurity(s);
+        }
+        if (mounted) setAuthReady(true);
       })
       .catch(() => {
         if (!mounted) return;
@@ -120,16 +170,22 @@ export const MobileAdminApp: React.FC = () => {
 
     const { data: authListener } = supabase.auth.onAuthStateChange((_event, nextSession) => {
       setSession(nextSession ?? null);
+      if (nextSession) {
+        void verifySessionSecurity(nextSession);
+      } else {
+        setSecurityGate("checking");
+        setAdminLockedInDb(false);
+      }
     });
 
     return () => {
       mounted = false;
       authListener.subscription.unsubscribe();
     };
-  }, []);
+  }, [verifySessionSecurity]);
 
   const loadAllData = useCallback(async () => {
-    if (!supabase || !session) return;
+    if (!supabase || !session || securityGate !== "verified") return;
     setLoadingData(true);
     try {
       const [articlesRes, adsRes, settingsRes, dailyRes] = await Promise.all([
@@ -184,13 +240,46 @@ export const MobileAdminApp: React.FC = () => {
     } finally {
       setLoadingData(false);
     }
-  }, [session, showToast]);
+  }, [session, securityGate, showToast]);
 
   useEffect(() => {
-    if (session) {
+    if (session && securityGate === "verified") {
       loadAllData();
     }
-  }, [session, loadAllData]);
+  }, [session, securityGate, loadAllData]);
+
+  // Auto-logout after 30 minutes of inactivity to protect left-open devices
+  useEffect(() => {
+    if (!session || securityGate !== "verified" || !supabase) return;
+    let idleTimer: number | null = null;
+    const resetIdleTimer = () => {
+      if (idleTimer !== null) window.clearTimeout(idleTimer);
+      idleTimer = window.setTimeout(async () => {
+        if (!supabase) return;
+        await supabase.auth.signOut();
+        setArticles([]);
+        setDailyStats([]);
+        setAds([]);
+        setSettings(null);
+        setEditorOpen(false);
+        showToast("নিরাপত্তার জন্য নিষ্ক্রিয় সেশন স্বয়ংক্রিয়ভাবে লগআউট হয়েছে");
+      }, IDLE_TIMEOUT_MS);
+    };
+
+    const events: Array<keyof WindowEventMap> = [
+      "pointerdown",
+      "keydown",
+      "touchstart",
+      "scroll",
+    ];
+    events.forEach((ev) => window.addEventListener(ev, resetIdleTimer, { passive: true }));
+    resetIdleTimer();
+
+    return () => {
+      if (idleTimer !== null) window.clearTimeout(idleTimer);
+      events.forEach((ev) => window.removeEventListener(ev, resetIdleTimer));
+    };
+  }, [session, securityGate, showToast]);
 
   const handleSignOut = async () => {
     if (!supabase) return;
@@ -282,19 +371,29 @@ export const MobileAdminApp: React.FC = () => {
   const gaMeasurementId = (settings?.ga_measurement_id || "").trim().toUpperCase();
   const isGaConnected = isValidGaMeasurementId(gaMeasurementId);
 
-  if (!authReady) {
+  if (!authReady || (session && securityGate === "checking")) {
     return (
       <div className="mobile-admin-root ma-login-page">
         <div className="ma-login-top-band">
           <h1 className="ma-login-top-title">দৈনিক ফটিকছড়ি প্রবাহ</h1>
-          <p className="ma-login-top-sub">অ্যাডমিন লোড হচ্ছে...</p>
+          <p className="ma-login-top-sub">নিরাপত্তা ও সেশন যাচাই হচ্ছে...</p>
         </div>
       </div>
     );
   }
 
   if (!session) {
-    return <AdminLoginScreen onSuccess={() => undefined} />;
+    return <AdminLoginScreen onSuccess={() => void verifySessionSecurity(session)} />;
+  }
+
+  if (securityGate === "mfa_required") {
+    return (
+      <AdminLoginScreen
+        initialMfaRequired
+        mfaUserEmail={session.user?.email || ""}
+        onSuccess={() => void verifySessionSecurity(session)}
+      />
+    );
   }
 
   const renderStoryRow = (story: AdminArticle) => {
@@ -564,7 +663,21 @@ export const MobileAdminApp: React.FC = () => {
         )}
 
         {activeTab === "settings" && (
-          <SettingsTab settings={settings} onSaved={loadAllData} onToast={showToast} />
+          <SettingsTab
+            settings={settings}
+            userEmail={session.user?.email || ""}
+            adminLockedInDb={adminLockedInDb}
+            onAdminLocked={() => setAdminLockedInDb(true)}
+            onSaved={loadAllData}
+            onToast={showToast}
+            onSignedOut={() => {
+              setArticles([]);
+              setDailyStats([]);
+              setAds([]);
+              setSettings(null);
+              setEditorOpen(false);
+            }}
+          />
         )}
       </main>
 

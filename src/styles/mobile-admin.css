@@ -1627,3 +1627,88 @@
   font-weight: 600;
 }
 
+/* Admin Security Center */
+.ma-security-card {
+  border: 1px solid #fecaca;
+}
+
+.ma-sec-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--ma-border);
+}
+
+.ma-sec-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--ma-text);
+}
+
+.ma-sec-block {
+  padding-top: 14px;
+  margin-top: 14px;
+  border-top: 1px solid var(--ma-border);
+}
+
+.ma-sec-header + .ma-sec-block {
+  border-top: none;
+  margin-top: 0;
+}
+
+.ma-sec-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ma-sec-subhead {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--ma-text);
+}
+
+.ma-sec-btn {
+  width: 100%;
+  margin-top: 10px;
+}
+
+.ma-sec-sql-toggle {
+  display: inline-block;
+  margin-top: 10px;
+  font-size: 13px;
+}
+
+.ma-sec-sql-wrap {
+  margin-top: 8px;
+}
+
+.ma-mfa-box {
+  margin-top: 12px;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid var(--ma-border);
+  background-color: #f9fafb;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ma-mfa-qr-wrap {
+  display: flex;
+  justify-content: center;
+  padding: 10px;
+  background-color: #ffffff;
+  border: 1px solid var(--ma-border);
+  border-radius: 10px;
+}
+
+.ma-mfa-qr-img {
+  width: 180px;
+  height: 180px;
+  object-fit: contain;
+}
