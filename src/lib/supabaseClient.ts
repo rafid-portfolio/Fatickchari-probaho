@@ -51,6 +51,7 @@ export interface AdminSettings {
   ga_measurement_id?: string | null;
   ga_property_id?: string | null;
   site_url?: string | null;
+  google_site_verification?: string | null;
   updated_at?: string;
 }
 

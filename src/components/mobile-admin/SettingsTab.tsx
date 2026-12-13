@@ -34,6 +34,9 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   const [siteUrl, setSiteUrl] = useState(
     settings?.site_url || DEFAULT_PUBLIC_SITE_URL
   );
+  const [googleSiteVerification, setGoogleSiteVerification] = useState(
+    settings?.google_site_verification || ""
+  );
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -48,6 +51,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
     setWhatsapp(settings?.whatsapp || settings?.phone || "");
     setFacebook(settings?.facebook || "");
     setSiteUrl(settings?.site_url || DEFAULT_PUBLIC_SITE_URL);
+    setGoogleSiteVerification(settings?.google_site_verification || "");
   }, [settings]);
 
   const handleAddCategory = () => {
@@ -119,6 +123,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
         whatsapp: whatsapp.trim(),
         facebook: facebook.trim(),
         site_url: siteUrl.trim().replace(/\/+$/, ""),
+        google_site_verification: googleSiteVerification.trim(),
         ga_measurement_id: settings?.ga_measurement_id || "",
         ga_property_id: settings?.ga_property_id || "",
       });
@@ -367,6 +372,20 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             }
             value={siteUrl}
             onChange={(e) => setSiteUrl(e.target.value)}
+          />
+        </div>
+
+        <div className="ma-field">
+          <label htmlFor="settings-gsc-verify" className="ma-label">
+            Google Search Console ভেরিফিকেশন কোড (SEO-এর জন্য ঐচ্ছিক)
+          </label>
+          <input
+            id="settings-gsc-verify"
+            type="text"
+            className="ma-input"
+            placeholder="যেমন: AbCdEf1234567890..."
+            value={googleSiteVerification}
+            onChange={(e) => setGoogleSiteVerification(e.target.value)}
           />
         </div>
       </section>

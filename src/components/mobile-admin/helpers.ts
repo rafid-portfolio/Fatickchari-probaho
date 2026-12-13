@@ -239,6 +239,7 @@ export function normalizeAdminSettingsRows(
   ga_measurement_id: string;
   ga_property_id: string;
   site_url: string;
+  google_site_verification: string;
   updated_at?: string;
 } | null {
   if (!rows || rows.length === 0) return null;
@@ -289,6 +290,7 @@ export function normalizeAdminSettingsRows(
     ga_measurement_id: pick("ga_measurement_id"),
     ga_property_id: pick("ga_property_id"),
     site_url: pick("site_url"),
+    google_site_verification: pick("google_site_verification"),
     updated_at: String(defaultRow?.updated_at || "") || undefined,
   };
 }
@@ -327,6 +329,7 @@ export async function saveAdminSettingsToSupabase(
     ga_measurement_id?: string;
     ga_property_id?: string;
     site_url?: string;
+    google_site_verification?: string;
   };
 
   // Build row payload containing only columns that exist (if known)

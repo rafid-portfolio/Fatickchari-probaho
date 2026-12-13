@@ -1,0 +1,11 @@
+User-agent: *
+Allow: /
+Allow: /news/
+Allow: /epaper
+Disallow: /admin
+Disallow: /admin/
+Disallow: /api/
+
+Sitemap: https://probaho-news.vercel.app/sitemap.xml
+Sitemap: https://probaho-news.vercel.app/news-sitemap.xml
+Sitemap: https://probaho-news.vercel.app/rss.xml

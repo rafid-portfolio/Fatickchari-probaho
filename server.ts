@@ -494,7 +494,7 @@ async function startServer() {
     }
   });
 
-  // Direct template package download for deploying the standalone Admin Panel PWA
+  // Direct template package downloads for deploying standalone Next.js Website & Admin PWA
   app.get("/api/download/admin-panel.zip", async (_req, res) => {
     try {
       const buffer = await buildAdminZipBuffer();
@@ -510,7 +510,189 @@ async function startServer() {
       return res.status(500).json({ error: "Failed to build Admin Panel ZIP package." });
     }
   });
+
+  app.get("/api/download/website.zip", async (_req, res) => {
+    try {
+      const buffer = await buildWebsiteZipBuffer();
+      res.setHeader("Content-Type", "application/zip");
+      res.setHeader(
+        "Content-Disposition",
+        'attachment; filename="dainik-fatickchari-probaho-website.zip"'
+      );
+      res.setHeader("Cache-Control", "no-store");
+      return res.send(buffer);
+    } catch (err) {
+      console.error("Direct Website ZIP download failed:", err);
+      return res.status(500).json({ error: "Failed to build Website ZIP package." });
+    }
+  });
   // ZIP_EXPORT_BLOCK_END
+
+  const escapeXml = (val: string) =>
+    String(val || "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&apos;");
+
+  const getSiteOriginForFeed = () => {
+    const raw = (process.env.VITE_SITE_URL || "https://probaho-news.vercel.app")
+      .trim()
+      .replace(/\/+$/, "");
+    return /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
+  };
+
+  const fetchPublishedArticlesForSeo = async (limitCount = 500) => {
+    const sbUrl = (process.env.VITE_SUPABASE_URL || "").trim().replace(/\/+$/, "");
+    const sbKey = (process.env.VITE_SUPABASE_ANON_KEY || "").trim();
+    if (sbUrl && sbKey) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 2200);
+      try {
+        const resp = await fetch(
+          `${sbUrl}/rest/v1/articles?select=id,title,body,category,image_url,published_at,created_at,updated_at&status=eq.published&order=created_at.desc&limit=${limitCount}`,
+          {
+            headers: {
+              apikey: sbKey,
+              Authorization: `Bearer ${sbKey}`,
+            },
+            signal: controller.signal,
+          }
+        );
+        if (resp.ok) {
+          const rows = (await resp.json()) as Array<{
+            id: string | number;
+            title: string;
+            body?: string;
+            category?: string;
+            image_url?: string | null;
+            published_at?: string | null;
+            created_at: string;
+            updated_at?: string | null;
+          }>;
+          if (Array.isArray(rows)) {
+            return rows.map((r) => ({
+              id: String(r.id),
+              title: String(r.title || ""),
+              body: String(r.body || ""),
+              category: String(r.category || "সংবাদ"),
+              image_url: r.image_url || null,
+              published_at: r.published_at || r.created_at,
+              created_at: r.created_at,
+              updated_at: r.updated_at || r.published_at || r.created_at,
+            }));
+          }
+        }
+      } catch {
+        // Fall back to local database
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
+    const db = loadDatabase();
+    return db.articles
+      .filter((a) => a.status === "published")
+      .slice(0, limitCount)
+      .map((a) => ({
+        id: String(a.id),
+        title: a.title,
+        body: a.content || a.summary || "",
+        category: a.categorySlug || "সংবাদ",
+        image_url: a.imageUrl || null,
+        published_at: a.publishedAt,
+        created_at: a.publishedAt,
+        updated_at: a.publishedAt,
+      }));
+  };
+
+  app.get("/sitemap.xml", async (_req, res) => {
+    const siteOrigin = getSiteOriginForFeed();
+    const articles = await fetchPublishedArticlesForSeo(1000);
+    const nowIso = new Date().toISOString();
+    const urls = [
+      `  <url>\n    <loc>${escapeXml(siteOrigin)}/</loc>\n    <lastmod>${nowIso}</lastmod>\n    <changefreq>always</changefreq>\n    <priority>1.0</priority>\n  </url>`,
+      `  <url>\n    <loc>${escapeXml(siteOrigin)}/epaper</loc>\n    <lastmod>${nowIso}</lastmod>\n    <changefreq>daily</changefreq>\n    <priority>0.8</priority>\n  </url>`,
+      ...articles.map((a) => {
+        const loc = `${siteOrigin}/news/${encodeURIComponent(a.id)}`;
+        const lastMod = new Date(a.updated_at || a.created_at || Date.now()).toISOString();
+        return `  <url>\n    <loc>${escapeXml(loc)}</loc>\n    <lastmod>${lastMod}</lastmod>\n    <changefreq>weekly</changefreq>\n    <priority>0.9</priority>\n  </url>`;
+      }),
+    ];
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.join("\n")}\n</urlset>`;
+    res.setHeader("Content-Type", "application/xml; charset=utf-8");
+    res.setHeader("Cache-Control", "public, max-age=300");
+    return res.send(xml);
+  });
+
+  app.get("/news-sitemap.xml", async (_req, res) => {
+    const siteOrigin = getSiteOriginForFeed();
+    const cutoffMs = Date.now() - 48 * 60 * 60 * 1000;
+    const all = await fetchPublishedArticlesForSeo(500);
+    const recent = all.filter((a) => {
+      const ts = new Date(a.published_at || a.created_at).getTime();
+      return !Number.isNaN(ts) && ts >= cutoffMs;
+    });
+    const list = recent.length > 0 ? recent : all.slice(0, 50);
+    const entries = list.map((a) => {
+      const loc = `${siteOrigin}/news/${encodeURIComponent(a.id)}`;
+      const pubIso = new Date(a.published_at || a.created_at).toISOString();
+      return [
+        "  <url>",
+        `    <loc>${escapeXml(loc)}</loc>`,
+        "    <news:news>",
+        "      <news:publication>",
+        "        <news:name>দৈনিক ফটিকছড়ি প্রবাহ</news:name>",
+        "        <news:language>bn</news:language>",
+        "      </news:publication>",
+        `      <news:publication_date>${escapeXml(pubIso)}</news:publication_date>`,
+        `      <news:title>${escapeXml(a.title.trim())}</news:title>`,
+        "    </news:news>",
+        "  </url>",
+      ].join("\n");
+    });
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:news="http://www.google.com/schemas/sitemap-news/0.9">\n${entries.join("\n")}\n</urlset>`;
+    res.setHeader("Content-Type", "application/xml; charset=utf-8");
+    res.setHeader("Cache-Control", "public, max-age=300");
+    return res.send(xml);
+  });
+
+  app.get("/rss.xml", async (_req, res) => {
+    const siteOrigin = getSiteOriginForFeed();
+    const articles = await fetchPublishedArticlesForSeo(100);
+    const items = articles.map((a) => {
+      const link = `${siteOrigin}/news/${encodeURIComponent(a.id)}`;
+      const pubDate = new Date(a.published_at || a.created_at).toUTCString();
+      const desc = a.body.replace(/\s+/g, " ").trim().slice(0, 220);
+      return [
+        "    <item>",
+        `      <title>${escapeXml(a.title.trim())}</title>`,
+        `      <link>${escapeXml(link)}</link>`,
+        `      <guid isPermaLink="true">${escapeXml(link)}</guid>`,
+        `      <pubDate>${escapeXml(pubDate)}</pubDate>`,
+        `      <category>${escapeXml(a.category)}</category>`,
+        `      <description>${escapeXml(desc)}</description>`,
+        "    </item>",
+      ].join("\n");
+    });
+    const xml = [
+      '<?xml version="1.0" encoding="UTF-8"?>',
+      '<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">',
+      "  <channel>",
+      "    <title>দৈনিক ফটিকছড়ি প্রবাহ — Dainik Fatickchari Probaho</title>",
+      `    <link>${escapeXml(siteOrigin)}</link>`,
+      "    <description>ফটিকছড়ি, চট্টগ্রাম ও বাংলাদেশের সর্বশেষ বাংলা সংবাদ</description>",
+      "    <language>bn</language>",
+      `    <atom:link href="${escapeXml(siteOrigin)}/rss.xml" rel="self" type="application/rss+xml" />`,
+      items.join("\n"),
+      "  </channel>",
+      "</rss>",
+    ].join("\n");
+    res.setHeader("Content-Type", "application/rss+xml; charset=utf-8");
+    res.setHeader("Cache-Control", "public, max-age=300");
+    return res.send(xml);
+  });
 
   if (process.env.NODE_ENV !== "production") {
     const { createServer: createViteServer } = await import("vite");
@@ -615,18 +797,7 @@ async function startServer() {
                     `<meta property="og:type" content="article" />`
                   );
 
-                const extraMeta: string[] = [
-                  `<link rel="canonical" href="${canonicalEsc}" />`,
-                  `<meta property="og:url" content="${canonicalEsc}" />`,
-                  `<meta name="twitter:title" content="${ogTitleEsc}" />`,
-                  `<meta name="twitter:description" content="${descEsc}" />`,
-                ];
                 const pubDate = article.published_at || article.created_at;
-                if (pubDate) {
-                  extraMeta.push(
-                    `<meta property="article:published_time" content="${escapeHtmlAttr(pubDate)}" />`
-                  );
-                }
                 const imgRaw = String(article.image_url || "").trim();
                 const absImg = imgRaw
                   ? imgRaw.startsWith("http://") || imgRaw.startsWith("https://")
@@ -634,8 +805,46 @@ async function startServer() {
                     : `${sbUrl}/storage/v1/object/public/media/${imgRaw.replace(/^\/+/, "").replace(/^media\//, "")}`
                   : `${siteOrigin}/logo.png`;
                 const imgEsc = escapeHtmlAttr(absImg);
-                extraMeta.push(`<meta property="og:image" content="${imgEsc}" />`);
-                extraMeta.push(`<meta name="twitter:image" content="${imgEsc}" />`);
+                const newsJsonLd = JSON.stringify({
+                  "@context": "https://schema.org",
+                  "@type": "NewsArticle",
+                  mainEntityOfPage: { "@type": "WebPage", "@id": canonicalUrl },
+                  headline: article.title,
+                  description: String(article.body || "").replace(/\s+/g, " ").trim().slice(0, 155),
+                  image: [absImg],
+                  datePublished: pubDate || new Date().toISOString(),
+                  dateModified: pubDate || new Date().toISOString(),
+                  articleSection: article.category || "সংবাদ",
+                  inLanguage: "bn",
+                  author: { "@type": "Person", name: "নিজস্ব প্রতিবেদক" },
+                  publisher: {
+                    "@type": "NewsMediaOrganization",
+                    name: "দৈনিক ফটিকছড়ি প্রবাহ",
+                    url: siteOrigin,
+                    logo: { "@type": "ImageObject", url: `${siteOrigin}/logo.png` },
+                  },
+                }).replace(/</g, "\\u003c");
+
+                html = html
+                  .replace(/<link\s+rel="canonical"\s+href="[^"]*"\s*\/?>/, `<link rel="canonical" href="${canonicalEsc}" />`)
+                  .replace(/<meta\s+property="og:url"\s+content="[^"]*"\s*\/?>/, `<meta property="og:url" content="${canonicalEsc}" />`)
+                  .replace(/<meta\s+property="og:image"\s+content="[^"]*"\s*\/?>/, `<meta property="og:image" content="${imgEsc}" />`)
+                  .replace(/<meta\s+name="twitter:title"\s+content="[^"]*"\s*\/?>/, `<meta name="twitter:title" content="${ogTitleEsc}" />`)
+                  .replace(/<meta\s+name="twitter:description"\s+content="[^"]*"\s*\/?>/, `<meta name="twitter:description" content="${descEsc}" />`)
+                  .replace(/<meta\s+name="twitter:image"\s+content="[^"]*"\s*\/?>/, `<meta name="twitter:image" content="${imgEsc}" />`);
+
+                const extraMeta: string[] = [];
+                if (pubDate) {
+                  extraMeta.push(
+                    `<meta property="article:published_time" content="${escapeHtmlAttr(pubDate)}" />`
+                  );
+                }
+                if (article.category) {
+                  extraMeta.push(
+                    `<meta property="article:section" content="${escapeHtmlAttr(article.category)}" />`
+                  );
+                }
+                extraMeta.push(`<script type="application/ld+json">${newsJsonLd}</script>`);
 
                 html = html.replace(
                   "</head>",

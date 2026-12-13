@@ -244,7 +244,7 @@ export const supabase: SupabaseClient | null = isSupabaseConfigured
     `${rootFolder}/src/app/layout.tsx`,
     `import type { Metadata, Viewport } from "next";
 import { Hind_Siliguri, Noto_Sans_Bengali } from "next/font/google";
-import { getCanonicalSiteUrl, serializeJsonLd } from "../lib/publicPortalData";
+import { getCanonicalSiteUrl, loadPublicPortalSnapshot, serializeJsonLd } from "../lib/publicPortalData";
 import "./globals.css";
 
 const hindSiliguri = Hind_Siliguri({
@@ -268,39 +268,68 @@ export const viewport: Viewport = {
   themeColor: "#e60000",
 };
 
-export const metadata: Metadata = {
-  metadataBase: new URL(siteUrl),
-  title: {
-    default: "দৈনিক ফটিকছড়ি প্রবাহ — Dainik Fatickchari Probaho",
-    template: "%s — দৈনিক ফটিকছড়ি প্রবাহ",
-  },
-  description:
-    "দৈনিক ফটিকছড়ি প্রবাহ — ফটিকছড়ি, চট্টগ্রাম ও বাংলাদেশের সত্যনিষ্ঠ বাংলা অনলাইন সংবাদপত্র।",
-  alternates: {
-    canonical: "/",
-  },
-  icons: {
-    icon: "/favicon.jpg",
-    apple: "/apple-touch-icon.png",
-  },
-  openGraph: {
-    title: "দৈনিক ফটিকছড়ি প্রবাহ — Dainik Fatickchari Probaho",
+export async function generateMetadata(): Promise<Metadata> {
+  let gscCode = (process.env.NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION || "").trim();
+  let resolvedSiteUrl = siteUrl;
+  try {
+    const snap = await loadPublicPortalSnapshot();
+    if (snap.settings.google_site_verification) {
+      gscCode = snap.settings.google_site_verification.trim();
+    }
+    resolvedSiteUrl = getCanonicalSiteUrl(snap.settings.site_url);
+  } catch {
+    // Use defaults
+  }
+
+  return {
+    metadataBase: new URL(resolvedSiteUrl),
+    title: {
+      default: "দৈনিক ফটিকছড়ি প্রবাহ — Dainik Fatickchari Probaho",
+      template: "%s — দৈনিক ফটিকছড়ি প্রবাহ",
+    },
     description:
       "দৈনিক ফটিকছড়ি প্রবাহ — ফটিকছড়ি, চট্টগ্রাম ও বাংলাদেশের সত্যনিষ্ঠ বাংলা অনলাইন সংবাদপত্র।",
-    type: "website",
-    locale: "bn_BD",
-    siteName: "দৈনিক ফটিকছড়ি প্রবাহ",
-    url: siteUrl,
-    images: [{ url: \`\${siteUrl}/logo.png\`, alt: "দৈনিক ফটিকছড়ি প্রবাহ" }],
-  },
-  twitter: {
-    card: "summary_large_image",
-    title: "দৈনিক ফটিকছড়ি প্রবাহ — Dainik Fatickchari Probaho",
-    description:
-      "দৈনিক ফটিকছড়ি প্রবাহ — ফটিকছড়ি, চট্টগ্রাম ও বাংলাদেশের সত্যনিষ্ঠ বাংলা অনলাইন সংবাদপত্র।",
-    images: [\`\${siteUrl}/logo.png\`],
-  },
-};
+    robots: {
+      index: true,
+      follow: true,
+      googleBot: {
+        index: true,
+        follow: true,
+        "max-image-preview": "large",
+        "max-snippet": -1,
+        "max-video-preview": -1,
+      },
+    },
+    verification: gscCode ? { google: gscCode } : undefined,
+    alternates: {
+      canonical: "/",
+      types: {
+        "application/rss+xml": \`\${resolvedSiteUrl}/rss.xml\`,
+      },
+    },
+    icons: {
+      icon: "/favicon.jpg",
+      apple: "/apple-touch-icon.png",
+    },
+    openGraph: {
+      title: "দৈনিক ফটিকছড়ি প্রবাহ — Dainik Fatickchari Probaho",
+      description:
+        "দৈনিক ফটিকছড়ি প্রবাহ — ফটিকছড়ি, চট্টগ্রাম ও বাংলাদেশের সত্যনিষ্ঠ বাংলা অনলাইন সংবাদপত্র।",
+      type: "website",
+      locale: "bn_BD",
+      siteName: "দৈনিক ফটিকছড়ি প্রবাহ",
+      url: resolvedSiteUrl,
+      images: [{ url: \`\${resolvedSiteUrl}/logo.png\`, alt: "দৈনিক ফটিকছড়ি প্রবাহ" }],
+    },
+    twitter: {
+      card: "summary_large_image",
+      title: "দৈনিক ফটিকছড়ি প্রবাহ — Dainik Fatickchari Probaho",
+      description:
+        "দৈনিক ফটিকছড়ি প্রবাহ — ফটিকছড়ি, চট্টগ্রাম ও বাংলাদেশের সত্যনিষ্ঠ বাংলা অনলাইন সংবাদপত্র।",
+      images: [\`\${resolvedSiteUrl}/logo.png\`],
+    },
+  };
+}
 
 export default function RootLayout({
   children,
@@ -1511,7 +1540,7 @@ export default function robots(): MetadataRoute.Robots {
         disallow: ["/admin", "/api/"],
       },
     ],
-    sitemap: [\`\${siteUrl}/sitemap.xml\`, \`\${siteUrl}/news-sitemap.xml\`],
+    sitemap: [\`\${siteUrl}/sitemap.xml\`, \`\${siteUrl}/news-sitemap.xml\`, \`\${siteUrl}/rss.xml\`],
   };
 }
 `
@@ -1593,7 +1622,7 @@ function escapeXml(value: string): string {
 
 export async function GET() {
   const cutoffIso = new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString();
-  let rows: Array<{ id: string; title: string; published_at?: string | null; created_at: string }> = [];
+  let rows: Array<{ id: string | number; title: string; published_at?: string | null; created_at: string }> = [];
 
   if (supabase) {
     try {
@@ -1604,8 +1633,18 @@ export async function GET() {
         .gte("created_at", cutoffIso)
         .order("created_at", { ascending: false })
         .limit(500);
-      if (!error && Array.isArray(data)) {
+      if (!error && Array.isArray(data) && data.length > 0) {
         rows = data;
+      } else {
+        const fallback = await supabase
+          .from("articles")
+          .select("id,title,published_at,created_at")
+          .eq("status", "published")
+          .order("created_at", { ascending: false })
+          .limit(50);
+        if (!fallback.error && Array.isArray(fallback.data)) {
+          rows = fallback.data;
+        }
       }
     } catch {
       rows = [];
@@ -1614,7 +1653,7 @@ export async function GET() {
 
   const urlsXml = rows
     .map((item) => {
-      const loc = escapeXml(getArticleCanonicalUrl(item.id));
+      const loc = escapeXml(getArticleCanonicalUrl(String(item.id)));
       const pubIso = escapeXml(new Date(item.published_at || item.created_at).toISOString());
       const title = escapeXml(item.title.trim());
       return [
@@ -1644,6 +1683,93 @@ export async function GET() {
     status: 200,
     headers: {
       "Content-Type": "application/xml; charset=utf-8",
+      "Cache-Control": "public, s-maxage=300, stale-while-revalidate=600",
+    },
+  });
+}
+`
+  );
+
+  zip.file(
+    `${rootFolder}/src/app/rss.xml/route.ts`,
+    `import { NextResponse } from "next/server";
+import { getArticleCanonicalUrl, getCanonicalSiteUrl, getExcerpt } from "../../lib/publicPortalData";
+import { supabase } from "../../lib/supabaseClient";
+
+export const dynamic = "force-dynamic";
+
+function escapeXml(value: string): string {
+  return String(value || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&apos;");
+}
+
+export async function GET() {
+  const siteUrl = getCanonicalSiteUrl();
+  let rows: Array<{
+    id: string | number;
+    title: string;
+    body?: string;
+    category?: string;
+    published_at?: string | null;
+    created_at: string;
+  }> = [];
+
+  if (supabase) {
+    try {
+      const { data, error } = await supabase
+        .from("articles")
+        .select("id,title,body,category,published_at,created_at")
+        .eq("status", "published")
+        .order("created_at", { ascending: false })
+        .limit(100);
+      if (!error && Array.isArray(data)) {
+        rows = data;
+      }
+    } catch {
+      rows = [];
+    }
+  }
+
+  const itemsXml = rows
+    .map((item) => {
+      const link = escapeXml(getArticleCanonicalUrl(String(item.id), siteUrl));
+      const pubDate = escapeXml(new Date(item.published_at || item.created_at).toUTCString());
+      const desc = escapeXml(getExcerpt(String(item.body || ""), 220));
+      return [
+        "    <item>",
+        \`      <title>\${escapeXml(item.title.trim())}</title>\`,
+        \`      <link>\${link}</link>\`,
+        \`      <guid isPermaLink="true">\${link}</guid>\`,
+        \`      <pubDate>\${pubDate}</pubDate>\`,
+        \`      <category>\${escapeXml(String(item.category || "সংবাদ"))}</category>\`,
+        \`      <description>\${desc}</description>\`,
+        "    </item>",
+      ].join("\\n");
+    })
+    .join("\\n");
+
+  const xml = [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">',
+    "  <channel>",
+    "    <title>দৈনিক ফটিকছড়ি প্রবাহ — Dainik Fatickchari Probaho</title>",
+    \`    <link>\${escapeXml(siteUrl)}</link>\`,
+    "    <description>ফটিকছড়ি, চট্টগ্রাম ও বাংলাদেশের সর্বশেষ বাংলা সংবাদ</description>",
+    "    <language>bn</language>",
+    \`    <atom:link href="\${escapeXml(siteUrl)}/rss.xml" rel="self" type="application/rss+xml" />\`,
+    itemsXml,
+    "  </channel>",
+    "</rss>",
+  ].join("\\n");
+
+  return new NextResponse(xml, {
+    status: 200,
+    headers: {
+      "Content-Type": "application/rss+xml; charset=utf-8",
       "Cache-Control": "public, s-maxage=300, stale-while-revalidate=600",
     },
   });

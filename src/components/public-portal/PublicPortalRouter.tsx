@@ -4,6 +4,7 @@ import {
   ArticleLookupStatus,
   DEFAULT_SETTINGS,
   extractArticleIdFromInput,
+  getCanonicalSiteUrl,
   getDhakaTodayIso,
   loadPublicPortalSnapshot,
   loadSinglePublicArticleDetailed,
@@ -79,15 +80,70 @@ export const PublicPortalRouter: React.FC = () => {
   }, []);
 
   useEffect(() => {
+    const verificationCode = snapshot?.settings.google_site_verification?.trim();
+    if (verificationCode) {
+      let gscMeta = document.querySelector<HTMLMetaElement>('meta[name="google-site-verification"]');
+      if (!gscMeta) {
+        gscMeta = document.createElement("meta");
+        gscMeta.name = "google-site-verification";
+        document.head.appendChild(gscMeta);
+      }
+      gscMeta.content = verificationCode;
+    }
+
     if (!loc.articleId) {
       setDetailArticle(null);
       setDetailStatus("found");
       setDetailLoading(false);
-      document.title = loc.pathname.startsWith("/epaper")
+
+      const siteOrigin = getCanonicalSiteUrl(snapshot?.settings.site_url);
+      const isEpaper = loc.pathname.startsWith("/epaper");
+      const title = isEpaper
         ? "ই-পেপার — দৈনিক ফটিকছড়ি প্রবাহ"
         : loc.category
         ? `${loc.category} — দৈনিক ফটিকছড়ি প্রবাহ`
+        : loc.query
+        ? `অনুসন্ধান: ${loc.query} — দৈনিক ফটিকছড়ি প্রবাহ`
         : "দৈনিক ফটিকছড়ি প্রবাহ — Dainik Fatickchari Probaho";
+      const description = isEpaper
+        ? "দৈনিক ফটিকছড়ি প্রবাহ ই-পেপার — প্রতিদিনের পাতা ও শীর্ষ সংবাদ।"
+        : loc.category
+        ? `${loc.category} বিষয়ক সর্বশেষ সংবাদ ও বিশ্লেষণ — দৈনিক ফটিকছড়ি প্রবাহ।`
+        : "দৈনিক ফটিকছড়ি প্রবাহ — ফটিকছড়ি, চট্টগ্রাম ও বাংলাদেশের সর্বশেষ সংবাদ, রাজনীতি, অর্থনীতি, খেলা ও বিশ্লেষণ।";
+      const canonical = isEpaper
+        ? `${siteOrigin}/epaper`
+        : loc.category
+        ? `${siteOrigin}/?c=${encodeURIComponent(loc.category)}`
+        : `${siteOrigin}/`;
+
+      document.title = title;
+      const setMeta = (attr: "name" | "property", key: string, content: string) => {
+        let el = document.querySelector<HTMLMetaElement>(`meta[${attr}="${key}"]`);
+        if (!el) {
+          el = document.createElement("meta");
+          el.setAttribute(attr, key);
+          document.head.appendChild(el);
+        }
+        el.content = content;
+      };
+      setMeta("name", "description", description);
+      setMeta("name", "robots", loc.query ? "noindex, follow" : "index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1");
+      setMeta("property", "og:type", "website");
+      setMeta("property", "og:title", title);
+      setMeta("property", "og:description", description);
+      setMeta("property", "og:url", canonical);
+      setMeta("property", "og:image", `${siteOrigin}/logo.png`);
+      setMeta("name", "twitter:title", title);
+      setMeta("name", "twitter:description", description);
+      setMeta("name", "twitter:image", `${siteOrigin}/logo.png`);
+
+      let canonicalLink = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
+      if (!canonicalLink) {
+        canonicalLink = document.createElement("link");
+        canonicalLink.setAttribute("rel", "canonical");
+        document.head.appendChild(canonicalLink);
+      }
+      canonicalLink.setAttribute("href", canonical);
       return;
     }
 

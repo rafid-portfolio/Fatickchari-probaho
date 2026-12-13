@@ -54,6 +54,7 @@ export interface PublicSettings {
   ga_measurement_id: string;
   ga_property_id: string;
   site_url: string;
+  google_site_verification: string;
 }
 
 export interface PublicPortalSnapshot {
@@ -472,6 +473,7 @@ export const DEFAULT_SETTINGS: PublicSettings = {
   ga_measurement_id: "",
   ga_property_id: "",
   site_url: "",
+  google_site_verification: "",
 };
 
 function normalizeAdRow(row: Record<string, unknown>): PublicAd | null {
@@ -550,6 +552,7 @@ function normalizeSettingsRows(rows: Record<string, unknown>[]): PublicSettings 
     ga_measurement_id: pickField("ga_measurement_id").toUpperCase(),
     ga_property_id: pickField("ga_property_id"),
     site_url: pickField("site_url"),
+    google_site_verification: pickField("google_site_verification"),
   };
 }
 

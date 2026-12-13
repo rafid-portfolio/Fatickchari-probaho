@@ -4,9 +4,11 @@ import {
   formatRelativeBanglaTime,
   getArticleCanonicalUrl,
   getArticlePermalinkPath,
+  getCanonicalSiteUrl,
   getDhakaDateKey,
   PublicAd,
   PublicArticle,
+  serializeJsonLd,
   toAbsolutePublicUrl,
   trackArticleReadAnalytics,
 } from "../../lib/publicPortalData";
@@ -48,21 +50,35 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
       el.content = content;
     };
 
+    const resolvedSiteUrl = getCanonicalSiteUrl(siteUrl);
     const excerpt = article.body.replace(/\s+/g, " ").trim().slice(0, 155);
     const canonicalUrl = getArticleCanonicalUrl(article.id, siteUrl);
-    const absImage = toAbsolutePublicUrl(article.image_url, siteUrl);
+    const absImage =
+      toAbsolutePublicUrl(article.image_url, siteUrl) || `${resolvedSiteUrl}/logo.png`;
+    const publishedIso = article.published_at || article.created_at;
+    const modifiedIso = article.updated_at || publishedIso;
 
     setMeta("name", "description", excerpt);
+    setMeta(
+      "name",
+      "robots",
+      "index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1"
+    );
+    setMeta("name", "keywords", `${article.category}, ফটিকছড়ি, চট্টগ্রাম, বাংলা সংবাদ, দৈনিক ফটিকছড়ি প্রবাহ`);
+    setMeta("property", "og:type", "article");
+    setMeta("property", "og:locale", "bn_BD");
+    setMeta("property", "og:site_name", "দৈনিক ফটিকছড়ি প্রবাহ");
     setMeta("property", "og:title", article.title);
     setMeta("property", "og:description", excerpt);
     setMeta("property", "og:url", canonicalUrl);
+    setMeta("property", "og:image", absImage);
+    setMeta("property", "article:published_time", publishedIso);
+    setMeta("property", "article:modified_time", modifiedIso);
+    setMeta("property", "article:section", article.category);
+    setMeta("name", "twitter:card", "summary_large_image");
     setMeta("name", "twitter:title", article.title);
     setMeta("name", "twitter:description", excerpt);
-
-    if (absImage) {
-      setMeta("property", "og:image", absImage);
-      setMeta("name", "twitter:image", absImage);
-    }
+    setMeta("name", "twitter:image", absImage);
 
     let canonicalLink = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
     if (!canonicalLink) {
@@ -71,6 +87,75 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
       document.head.appendChild(canonicalLink);
     }
     canonicalLink.setAttribute("href", canonicalUrl);
+
+    const newsArticleJsonLd = {
+      "@context": "https://schema.org",
+      "@graph": [
+        {
+          "@type": "NewsArticle",
+          mainEntityOfPage: {
+            "@type": "WebPage",
+            "@id": canonicalUrl,
+          },
+          headline: article.title,
+          description: excerpt,
+          image: [absImage],
+          datePublished: publishedIso,
+          dateModified: modifiedIso,
+          articleSection: article.category,
+          inLanguage: "bn",
+          author: {
+            "@type": "Person",
+            name: "নিজস্ব প্রতিবেদক",
+          },
+          publisher: {
+            "@type": "NewsMediaOrganization",
+            name: "দৈনিক ফটিকছড়ি প্রবাহ",
+            url: resolvedSiteUrl,
+            logo: {
+              "@type": "ImageObject",
+              url: `${resolvedSiteUrl}/logo.png`,
+            },
+          },
+        },
+        {
+          "@type": "BreadcrumbList",
+          itemListElement: [
+            {
+              "@type": "ListItem",
+              position: 1,
+              name: "প্রচ্ছদ",
+              item: resolvedSiteUrl,
+            },
+            {
+              "@type": "ListItem",
+              position: 2,
+              name: article.category,
+              item: `${resolvedSiteUrl}/?c=${encodeURIComponent(article.category)}`,
+            },
+            {
+              "@type": "ListItem",
+              position: 3,
+              name: article.title,
+              item: canonicalUrl,
+            },
+          ],
+        },
+      ],
+    };
+
+    let ldScript = document.getElementById("fp-article-jsonld") as HTMLScriptElement | null;
+    if (!ldScript) {
+      ldScript = document.createElement("script");
+      ldScript.id = "fp-article-jsonld";
+      ldScript.type = "application/ld+json";
+      document.head.appendChild(ldScript);
+    }
+    ldScript.textContent = serializeJsonLd(newsArticleJsonLd);
+
+    return () => {
+      document.getElementById("fp-article-jsonld")?.remove();
+    };
   }, [article, siteUrl]);
 
   const paragraphs = article.body
