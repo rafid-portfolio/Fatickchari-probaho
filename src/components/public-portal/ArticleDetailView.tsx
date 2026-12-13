@@ -6,6 +6,7 @@ import {
   getArticlePermalinkPath,
   getCanonicalSiteUrl,
   getDhakaDateKey,
+  parseArticleTagsList,
   PublicAd,
   PublicArticle,
   serializeJsonLd,
@@ -37,6 +38,8 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
     trackArticleReadAnalytics(article.id);
   }, [article.id]);
 
+  const articleTags = useMemo(() => parseArticleTagsList(article.tags), [article.tags]);
+
   useEffect(() => {
     document.title = `${article.title} — দৈনিক ফটিকছড়ি প্রবাহ`;
 
@@ -58,13 +61,32 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
     const publishedIso = article.published_at || article.created_at;
     const modifiedIso = article.updated_at || publishedIso;
 
+    const seoKeywords: string[] = [];
+    const seenKw = new Set<string>();
+    for (const kw of [
+      ...articleTags,
+      article.category,
+      "ফটিকছড়ি",
+      "চট্টগ্রাম",
+      "বাংলা সংবাদ",
+      "দৈনিক ফটিকছড়ি প্রবাহ",
+    ]) {
+      const clean = String(kw || "").trim();
+      if (!clean) continue;
+      const lower = clean.toLowerCase();
+      if (!seenKw.has(lower)) {
+        seenKw.add(lower);
+        seoKeywords.push(clean);
+      }
+    }
+
     setMeta("name", "description", excerpt);
     setMeta(
       "name",
       "robots",
       "index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1"
     );
-    setMeta("name", "keywords", `${article.category}, ফটিকছড়ি, চট্টগ্রাম, বাংলা সংবাদ, দৈনিক ফটিকছড়ি প্রবাহ`);
+    setMeta("name", "keywords", seoKeywords.join(", "));
     setMeta("property", "og:type", "article");
     setMeta("property", "og:locale", "bn_BD");
     setMeta("property", "og:site_name", "দৈনিক ফটিকছড়ি প্রবাহ");
@@ -79,6 +101,15 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
     setMeta("name", "twitter:title", article.title);
     setMeta("name", "twitter:description", excerpt);
     setMeta("name", "twitter:image", absImage);
+
+    document.querySelectorAll('meta[data-fp-article-tag="1"]').forEach((el) => el.remove());
+    for (const tagItem of seoKeywords.slice(0, 10)) {
+      const tagMeta = document.createElement("meta");
+      tagMeta.setAttribute("property", "article:tag");
+      tagMeta.setAttribute("data-fp-article-tag", "1");
+      tagMeta.content = tagItem;
+      document.head.appendChild(tagMeta);
+    }
 
     let canonicalLink = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
     if (!canonicalLink) {
@@ -99,6 +130,7 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
           },
           headline: article.title,
           description: excerpt,
+          keywords: seoKeywords.join(", "),
           image: [absImage],
           datePublished: publishedIso,
           dateModified: modifiedIso,
@@ -155,8 +187,9 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
 
     return () => {
       document.getElementById("fp-article-jsonld")?.remove();
+      document.querySelectorAll('meta[data-fp-article-tag="1"]').forEach((el) => el.remove());
     };
-  }, [article, siteUrl]);
+  }, [article, articleTags, siteUrl]);
 
   const paragraphs = article.body
     .split(/\n+/)
@@ -263,6 +296,19 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
           >
             সর্বশেষ সংবাদ
           </a>
+          {articleTags.map((tag) => {
+            const href = `/?q=${encodeURIComponent(tag)}`;
+            return (
+              <a
+                key={tag}
+                href={href}
+                onClick={(e) => handleLink(e, href)}
+                className="fp-topic-chip"
+              >
+                #{tag}
+              </a>
+            );
+          })}
         </div>
 
         <ArticleShareBar

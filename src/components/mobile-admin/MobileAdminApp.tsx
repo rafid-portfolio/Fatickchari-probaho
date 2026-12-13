@@ -33,6 +33,7 @@ import { StoryEditorSheet } from "./StoryEditorSheet";
 import {
   buildArticlePermalink,
   copyTextToClipboard,
+  extractArticleTagsMapFromSettings,
   formatRelativeTimeBn,
   getDhakaTodayKey,
   isTodayLocal,
@@ -149,11 +150,16 @@ export const MobileAdminApp: React.FC = () => {
       if (adsRes.error) throw new Error(adsRes.error.message);
       if (settingsRes.error) throw new Error(settingsRes.error.message);
 
-      const loadedArticles = ((articlesRes.data as AdminArticle[]) || []).map((item) => ({
-        ...item,
-        id: String(item.id),
-      }));
       const settingsRows = (settingsRes.data as Record<string, unknown>[]) || [];
+      const articleTagsMap = extractArticleTagsMapFromSettings(settingsRows);
+      const loadedArticles = ((articlesRes.data as AdminArticle[]) || []).map((item) => {
+        const sid = String(item.id);
+        return {
+          ...item,
+          id: sid,
+          tags: item.tags || articleTagsMap[sid] || "",
+        };
+      });
       const loadedSettings = normalizeAdminSettingsRows(settingsRows);
       const loadedDaily =
         !dailyRes.error && Array.isArray(dailyRes.data)

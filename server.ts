@@ -754,28 +754,68 @@ async function startServer() {
           const controller = new AbortController();
           const timer = setTimeout(() => controller.abort(), 1600);
           try {
-            const resp = await fetch(
-              `${sbUrl}/rest/v1/articles?select=id,title,body,category,image_url,published_at,created_at&id=eq.${encodeURIComponent(articleId)}&status=eq.published&limit=1`,
-              {
+            const [resp, settingsResp] = await Promise.all([
+              fetch(
+                `${sbUrl}/rest/v1/articles?select=*&id=eq.${encodeURIComponent(articleId)}&status=eq.published&limit=1`,
+                {
+                  headers: {
+                    apikey: sbKey,
+                    Authorization: `Bearer ${sbKey}`,
+                  },
+                  signal: controller.signal,
+                }
+              ),
+              fetch(`${sbUrl}/rest/v1/settings?select=*&limit=200`, {
                 headers: {
                   apikey: sbKey,
                   Authorization: `Bearer ${sbKey}`,
                 },
                 signal: controller.signal,
-              }
-            );
+              }).catch(() => null),
+            ]);
             if (resp.ok) {
               const rows = (await resp.json()) as Array<{
                 id?: string | number;
                 title?: string;
                 body?: string;
                 category?: string;
+                tags?: string | null;
                 image_url?: string | null;
                 published_at?: string | null;
                 created_at?: string;
               }>;
               const article = rows?.[0];
               if (article?.title) {
+                let rawTags = String(article.tags || "").trim();
+                if (!rawTags && settingsResp && settingsResp.ok) {
+                  try {
+                    const sRows = (await settingsResp.json()) as Array<Record<string, unknown>>;
+                    const tagKey = `article_tags_${articleId}`;
+                    const kv = Array.isArray(sRows)
+                      ? sRows.find((r) => String(r.key || "").trim() === tagKey)
+                      : null;
+                    if (kv && kv.value) {
+                      rawTags = String(kv.value).trim();
+                    }
+                  } catch {
+                    // Ignore fallback settings lookup error
+                  }
+                }
+                const parsedTags = rawTags
+                  .split(/[\n,\s]+/)
+                  .map((t) => t.trim().replace(/^#+/, ""))
+                  .filter(Boolean);
+                const seoKeywords = Array.from(
+                  new Set([
+                    ...parsedTags,
+                    article.category || "সংবাদ",
+                    "ফটিকছড়ি",
+                    "চট্টগ্রাম",
+                    "বাংলা সংবাদ",
+                    "দৈনিক ফটিকছড়ি প্রবাহ",
+                  ])
+                );
+
                 const canonicalUrl = `${siteOrigin}/news/${encodeURIComponent(articleId)}`;
                 const titleEsc = escapeHtmlAttr(`${article.title} — দৈনিক ফটিকছড়ি প্রবাহ`);
                 const ogTitleEsc = escapeHtmlAttr(article.title);
@@ -816,6 +856,7 @@ async function startServer() {
                   mainEntityOfPage: { "@type": "WebPage", "@id": canonicalUrl },
                   headline: article.title,
                   description: String(article.body || "").replace(/\s+/g, " ").trim().slice(0, 155),
+                  keywords: seoKeywords.join(", "),
                   image: [absImg],
                   datePublished: pubDate || new Date().toISOString(),
                   dateModified: pubDate || new Date().toISOString(),
@@ -839,6 +880,9 @@ async function startServer() {
                   .replace(/<meta\s+name="twitter:image"\s+content="[^"]*"\s*\/?>/, `<meta name="twitter:image" content="${imgEsc}" />`);
 
                 const extraMeta: string[] = [];
+                extraMeta.push(
+                  `<meta name="keywords" content="${escapeHtmlAttr(seoKeywords.join(", "))}" />`
+                );
                 if (pubDate) {
                   extraMeta.push(
                     `<meta property="article:published_time" content="${escapeHtmlAttr(pubDate)}" />`
@@ -848,6 +892,9 @@ async function startServer() {
                   extraMeta.push(
                     `<meta property="article:section" content="${escapeHtmlAttr(article.category)}" />`
                   );
+                }
+                for (const t of seoKeywords.slice(0, 10)) {
+                  extraMeta.push(`<meta property="article:tag" content="${escapeHtmlAttr(t)}" />`);
                 }
                 extraMeta.push(`<script type="application/ld+json">${newsJsonLd}</script>`);
 

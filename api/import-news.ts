@@ -147,6 +147,143 @@ function resolveUrlMaybe(candidate: string, base: string): string | null {
   }
 }
 
+const FB_METRIC_PREFIX_RE =
+  /^(?:[\d.,০-৯]+\s*[KkMmBb]?\s*(?:টি\s*)?(?:ভিউ|দেখেছেন|প্রতিক্রিয়া|প্রতিক্রিয়া|রিঅ্যাক্ট|লাইক|মন্তব্য|কমেন্ট|শেয়ার|শেয়ার|ফলোয়ার|views?|reactions?|likes?|comments?|shares?|plays?)(?:\s*[·•,|/&-]\s*[\d.,০-৯]+\s*[KkMmBb]?\s*(?:টি\s*)?(?:ভিউ|দেখেছেন|প্রতিক্রিয়া|প্রতিক্রিয়া|রিঅ্যাক্ট|লাইক|মন্তব্য|কমেন্ট|শেয়ার|শেয়ার|ফলোয়ার|views?|reactions?|likes?|comments?|shares?|plays?))*)\s*[|•·\-–—:]\s*/iu;
+
+const TRAILING_BRAND_SUFFIX_RE =
+  /\s*[|\-–—]\s*(?:Facebook|ফেসবুক|Facebook Watch|Reels?|দৈনিক ফটিকছড়ি প্রবাহ|দৈনিক ফটিকছড়ি প্রবাহ|Dainik Fatickchari Probaho|Fatickchari Probaho|Prothom Alo|প্রথম আলো|Daily Star|The Daily Star|Jugantor|যুগান্তর|Kaler Kantho|কালের কণ্ঠ|Samakal|সমকাল|Ittefaq|ইত্তেফাক|bdnews24(?:\.com)?|Bangla Tribune|Somoy News|Jamuna TV)\s*$/iu;
+
+const NOISE_ONLY_LINE_RE =
+  /^(?:দৈনিক ফটিকছড়ি প্রবাহ|দৈনিক ফটিকছড়ি প্রবাহ|Dainik Fatickchari Probaho|Fatickchari Probaho|Facebook|ফেসবুক|See more\.?|See less\.?|আরও দেখুন\.?|আরও পড়ুন\.?|আরও পড়ুন\.?|বিস্তারিত দেখুন\.?|বিস্তারিত পড়ুন\.?|Follow|ফলো করুন|Like|Comment|Share|Log in|Sign up|Watch more)$/iu;
+
+function extractHashtagsServer(text: string): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  const matches = String(text || "").matchAll(/#([\p{L}\p{M}\p{N}_]{1,60})/gu);
+  for (const m of matches) {
+    const rawTag = m[1]?.trim();
+    if (!rawTag || /^(?:[0-9]{1,5}|[0-9a-f]{6})$/i.test(rawTag)) continue;
+    const tag = `#${rawTag}`;
+    const key = tag.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(tag);
+    }
+  }
+  return out;
+}
+
+function stripNoiseServer(raw: string): string {
+  let text = String(raw || "")
+    .replace(/\r\n/g, "\n")
+    .replace(/[\u200B-\u200D\uFEFF]/g, "")
+    .trim();
+
+  for (let i = 0; i < 3; i++) {
+    const next = text.replace(FB_METRIC_PREFIX_RE, "").trim();
+    if (next === text) break;
+    text = next;
+  }
+
+  text = text.replace(TRAILING_BRAND_SUFFIX_RE, "").trim();
+
+  const cleanLines: string[] = [];
+  for (let line of text.split("\n")) {
+    line = line.trim();
+    if (!line) continue;
+
+    for (let i = 0; i < 2; i++) {
+      const next = line.replace(FB_METRIC_PREFIX_RE, "").trim();
+      if (next === line) break;
+      line = next;
+    }
+
+    line = line
+      .replace(TRAILING_BRAND_SUFFIX_RE, "")
+      .replace(/#[\p{L}\p{M}\p{N}_]{1,60}/gu, " ")
+      .replace(/\s*[|•·]+\s*$/g, "")
+      .replace(/^\s*[|•·]+\s*/g, "")
+      .replace(/\s{2,}/g, " ")
+      .trim();
+
+    if (!line) continue;
+    if (NOISE_ONLY_LINE_RE.test(line)) continue;
+    if (/^[|\-–—·•.,:;!?*#\s]+$/u.test(line)) continue;
+    cleanLines.push(line);
+  }
+
+  return cleanLines.join("\n").trim();
+}
+
+function cleanImportedServerPayload(rawTitle: string, rawBody: string): {
+  title: string;
+  body: string;
+  tags: string;
+} {
+  const hashtags = extractHashtagsServer(`${rawTitle}\n${rawBody}`);
+  const titleLines = stripNoiseServer(rawTitle)
+    .split("\n")
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const bodyLines = stripNoiseServer(rawBody)
+    .split("\n")
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  let headline = "";
+  const extraBodyLines: string[] = [];
+
+  if (titleLines.length > 0) {
+    const first = titleLines[0]
+      .replace(/^(?:🔴|⚡|🚨|📢|📰|📌|✅|▶️|👉|▪️|•|\*|-)+\s*/u, "")
+      .trim();
+    if (first.length <= 150) {
+      headline = first;
+      extraBodyLines.push(...titleLines.slice(1));
+    } else {
+      const sentenceMatch = first.match(/^(.{18,140}?[।?!.])\s+([\s\S]+)$/);
+      if (sentenceMatch) {
+        headline = sentenceMatch[1].trim();
+        extraBodyLines.push(sentenceMatch[2].trim(), ...titleLines.slice(1));
+      } else {
+        headline = `${first.slice(0, 110).trim()}...`;
+        extraBodyLines.push(first, ...titleLines.slice(1));
+      }
+    }
+  } else if (bodyLines.length > 0) {
+    const first = bodyLines[0];
+    if (first.length <= 150) {
+      headline = first;
+    } else {
+      const sentenceMatch = first.match(/^(.{18,140}?[।?!.])\s+([\s\S]+)$/);
+      headline = sentenceMatch ? sentenceMatch[1].trim() : `${first.slice(0, 110).trim()}...`;
+    }
+  }
+
+  const norm = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
+  const hKey = norm(headline);
+  let paragraphs = [...bodyLines];
+  if (paragraphs.length === 0 && extraBodyLines.length > 0) {
+    paragraphs = [...extraBodyLines];
+  } else if (extraBodyLines.length > 0) {
+    const seen = new Set(paragraphs.map(norm));
+    for (const extra of extraBodyLines) {
+      if (!seen.has(norm(extra)) && norm(extra) !== hKey) {
+        paragraphs.push(extra);
+      }
+    }
+  }
+  if (paragraphs.length > 1 && hKey && norm(paragraphs[0]) === hKey) {
+    paragraphs = paragraphs.slice(1);
+  }
+
+  return {
+    title: headline,
+    body: paragraphs.length > 0 ? paragraphs.join("\n\n") : headline,
+    tags: hashtags.join(" "),
+  };
+}
+
 export default async function handler(req: VercelReq, res: VercelRes) {
   if (req.method !== "POST") {
     res.status(405).json({ ok: false, error: "Method not allowed" });
@@ -232,9 +369,7 @@ export default async function handler(req: VercelReq, res: VercelRes) {
     const ogTitle = extractMetaContent(rawHtml, ["og:title", "twitter:title"]);
     const htmlTitleMatch = rawHtml.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
     const fallbackTitle = htmlTitleMatch ? stripHtmlTags(htmlTitleMatch[1]) : "";
-    const title = (jsonLd.title || ogTitle || fallbackTitle)
-      .replace(/\s*[|\-–—]\s*(?:Facebook|Prothom Alo|প্রথম আলো).*$/i, "")
-      .trim();
+    const rawTitle = (jsonLd.title || ogTitle || fallbackTitle).trim();
 
     const ogDesc = extractMetaContent(rawHtml, [
       "og:description",
@@ -242,7 +377,8 @@ export default async function handler(req: VercelReq, res: VercelRes) {
       "twitter:description",
     ]);
     const extractedParagraphs = isFb ? "" : extractArticleParagraphs(rawHtml);
-    const body = (jsonLd.body || extractedParagraphs || ogDesc || "").trim();
+    const rawBody = (jsonLd.body || extractedParagraphs || ogDesc || "").trim();
+    const cleaned = cleanImportedServerPayload(rawTitle, rawBody);
 
     const ogImage = extractMetaContent(rawHtml, [
       "og:image:secure_url",
@@ -251,7 +387,7 @@ export default async function handler(req: VercelReq, res: VercelRes) {
     ]);
     const imageUrl = resolveUrlMaybe(jsonLd.image || ogImage, finalUrl);
 
-    if (!title && !body) {
+    if (!cleaned.title && !cleaned.body) {
       res.status(200).json({
         ok: false,
         blockedByFacebook: isFb,
@@ -265,8 +401,9 @@ export default async function handler(req: VercelReq, res: VercelRes) {
     res.setHeader("Cache-Control", "no-store");
     res.status(200).json({
       ok: true,
-      title,
-      body: body || title,
+      title: cleaned.title,
+      body: cleaned.body,
+      tags: cleaned.tags,
       image_url: imageUrl,
       source_url: finalUrl,
     });

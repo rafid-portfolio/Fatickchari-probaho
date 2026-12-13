@@ -42,7 +42,8 @@ export const PublicHomeView: React.FC<PublicHomeViewProps> = ({
         return (
           a.title.toLowerCase().includes(qLower) ||
           a.body.toLowerCase().includes(qLower) ||
-          a.category.toLowerCase().includes(qLower)
+          a.category.toLowerCase().includes(qLower) ||
+          String(a.tags || "").toLowerCase().includes(qLower)
         );
       }
       return true;

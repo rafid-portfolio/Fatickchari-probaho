@@ -16,6 +16,7 @@ create table if not exists public.articles (
   title text not null check (char_length(trim(title)) > 0),
   body text not null check (char_length(trim(body)) > 0),
   category text not null default 'ফটিকছড়ি',
+  tags text not null default '',
   image_url text,
   status text not null default 'draft' check (status in ('draft', 'published')),
   views bigint not null default 0,
@@ -27,6 +28,7 @@ create table if not exists public.articles (
 
 alter table public.articles add column if not exists views bigint not null default 0;
 alter table public.articles add column if not exists readers bigint not null default 0;
+alter table public.articles add column if not exists tags text not null default '';
 
 create index if not exists articles_created_at_idx on public.articles (created_at desc);
 create index if not exists articles_status_idx on public.articles (status);

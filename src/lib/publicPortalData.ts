@@ -21,11 +21,37 @@ export interface PublicArticle {
   title: string;
   body: string;
   category: string;
+  tags?: string | null;
   image_url: string | null;
   status: "published" | "draft";
   published_at?: string | null;
   created_at: string;
   updated_at?: string | null;
+}
+
+export function parseArticleTagsList(raw?: string | null): string[] {
+  const value = String(raw || "").trim();
+  if (!value) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  const parts = value
+    .split(/[\n,]+|(?=#)/)
+    .map((item) => item.trim().replace(/^#+/, "").replace(/\s+/g, " "))
+    .filter(Boolean);
+
+  for (const part of parts) {
+    const subParts = part.includes(" ") && value.includes("#") ? part.split(/\s+/) : [part];
+    for (const sub of subParts) {
+      const clean = sub.replace(/^#+/, "").trim();
+      if (!clean) continue;
+      const key = clean.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        out.push(clean);
+      }
+    }
+  }
+  return out;
 }
 
 export interface PublicAd {
@@ -556,6 +582,23 @@ function normalizeSettingsRows(rows: Record<string, unknown>[]): PublicSettings 
   };
 }
 
+function extractArticleTagsMap(rows: Record<string, unknown>[]): Record<string, string> {
+  const map: Record<string, string> = {};
+  for (const r of rows || []) {
+    if ("key" in r && "value" in r) {
+      const k = String(r.key || "").trim();
+      if (k.startsWith("article_tags_")) {
+        const aid = k.slice("article_tags_".length).trim();
+        const val = String(r.value ?? "").trim();
+        if (aid && val) {
+          map[aid] = val;
+        }
+      }
+    }
+  }
+  return map;
+}
+
 export async function loadPublicPortalSnapshot(): Promise<PublicPortalSnapshot> {
   if (!supabase) {
     return {
@@ -573,7 +616,7 @@ export async function loadPublicPortalSnapshot(): Promise<PublicPortalSnapshot> 
     const [articlesRes, adsRes, settingsRes] = await Promise.all([
       supabase
         .from("articles")
-        .select("id,title,body,category,image_url,status,published_at,created_at,updated_at")
+        .select("*")
         .eq("status", "published")
         .order("created_at", { ascending: false })
         .limit(120),
@@ -581,13 +624,23 @@ export async function loadPublicPortalSnapshot(): Promise<PublicPortalSnapshot> 
       supabase.from("settings").select("*"),
     ]);
 
+    const settingsRows =
+      !settingsRes.error && Array.isArray(settingsRes.data)
+        ? (settingsRes.data as Record<string, unknown>[])
+        : [];
+    const articleTagsMap = extractArticleTagsMap(settingsRows);
+
     const articles =
       !articlesRes.error && Array.isArray(articlesRes.data)
-        ? (articlesRes.data as PublicArticle[]).map((item) => ({
-            ...item,
-            id: String(item.id),
-            image_url: resolveMediaUrl(item.image_url),
-          }))
+        ? (articlesRes.data as PublicArticle[]).map((item) => {
+            const sid = String(item.id);
+            return {
+              ...item,
+              id: sid,
+              tags: String(item.tags || articleTagsMap[sid] || "").trim(),
+              image_url: resolveMediaUrl(item.image_url),
+            };
+          })
         : [];
 
     // Separate safe query for "সর্বাধিক পঠিত" ordered by views desc
@@ -595,16 +648,20 @@ export async function loadPublicPortalSnapshot(): Promise<PublicPortalSnapshot> 
     if (articles.length > 0) {
       const popRes = await supabase
         .from("articles")
-        .select("id,title,body,category,image_url,status,published_at,created_at,updated_at,views")
+        .select("*")
         .eq("status", "published")
         .order("views", { ascending: false })
         .limit(10);
       if (!popRes.error && Array.isArray(popRes.data) && popRes.data.length > 0) {
-        popularArticles = (popRes.data as PublicArticle[]).map((item) => ({
-          ...item,
-          id: String(item.id),
-          image_url: resolveMediaUrl(item.image_url),
-        }));
+        popularArticles = (popRes.data as PublicArticle[]).map((item) => {
+          const sid = String(item.id);
+          return {
+            ...item,
+            id: sid,
+            tags: String(item.tags || articleTagsMap[sid] || "").trim(),
+            image_url: resolveMediaUrl(item.image_url),
+          };
+        });
       }
     }
 
@@ -620,9 +677,7 @@ export async function loadPublicPortalSnapshot(): Promise<PublicPortalSnapshot> 
     }
 
     const settings =
-      !settingsRes.error && Array.isArray(settingsRes.data)
-        ? normalizeSettingsRows(settingsRes.data as Record<string, unknown>[])
-        : DEFAULT_SETTINGS;
+      settingsRows.length > 0 ? normalizeSettingsRows(settingsRows) : DEFAULT_SETTINGS;
 
     return {
       articles,
@@ -672,12 +727,15 @@ export async function loadSinglePublicArticleDetailed(
       : cleanId;
 
   try {
-    const { data, error } = await supabase
-      .from("articles")
-      .select("id,title,body,category,image_url,status,published_at,created_at,updated_at")
-      .eq("id", queryId)
-      .eq("status", "published")
-      .maybeSingle();
+    const [{ data, error }, settingsRes] = await Promise.all([
+      supabase
+        .from("articles")
+        .select("*")
+        .eq("id", queryId)
+        .eq("status", "published")
+        .maybeSingle(),
+      supabase.from("settings").select("*"),
+    ]);
 
     if (error) {
       return {
@@ -696,11 +754,19 @@ export async function loadSinglePublicArticleDetailed(
     }
 
     const row = data as PublicArticle;
+    const sid = String(row.id);
+    const settingsRows =
+      !settingsRes.error && Array.isArray(settingsRes.data)
+        ? (settingsRes.data as Record<string, unknown>[])
+        : [];
+    const tagsMap = extractArticleTagsMap(settingsRows);
+
     return {
       status: "found",
       article: {
         ...row,
-        id: String(row.id),
+        id: sid,
+        tags: String(row.tags || tagsMap[sid] || "").trim(),
         image_url: resolveMediaUrl(row.image_url),
       },
       errorMessage: null,

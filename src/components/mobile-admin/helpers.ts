@@ -401,6 +401,64 @@ export async function saveAdminSettingsToSupabase(
   return { usedFallback };
 }
 
+export function extractArticleTagsMapFromSettings(
+  rows: Record<string, unknown>[]
+): Record<string, string> {
+  const map: Record<string, string> = {};
+  for (const r of rows || []) {
+    if ("key" in r && "value" in r) {
+      const k = String(r.key || "").trim();
+      if (k.startsWith("article_tags_")) {
+        const aid = k.slice("article_tags_".length).trim();
+        const val = String(r.value ?? "").trim();
+        if (aid && val) {
+          map[aid] = val;
+        }
+      }
+    }
+  }
+  return map;
+}
+
+export async function saveArticleTagsToSettings(
+  client: SupabaseClient,
+  articleId: string | number,
+  tagsValue: string
+): Promise<void> {
+  const cleanId = String(articleId ?? "").trim();
+  if (!cleanId) return;
+  const tagKey = `article_tags_${cleanId}`;
+  const cleanVal = tagsValue.trim();
+
+  try {
+    const checkRes = await client.from("settings").select("*").limit(5);
+    const rows = (!checkRes.error && Array.isArray(checkRes.data)
+      ? checkRes.data
+      : []) as Record<string, unknown>[];
+    const hasKvColumns = rows.length > 0 && "key" in rows[0] && "value" in rows[0];
+    if (!hasKvColumns) return;
+
+    if (!cleanVal) {
+      await client.from("settings").delete().eq("key", tagKey);
+      return;
+    }
+
+    const { error } = await client
+      .from("settings")
+      .upsert({ key: tagKey, value: cleanVal }, { onConflict: "key" });
+    if (error) {
+      const existing = await client.from("settings").select("key").eq("key", tagKey).maybeSingle();
+      if (existing.data) {
+        await client.from("settings").update({ value: cleanVal }).eq("key", tagKey);
+      } else {
+        await client.from("settings").insert({ key: tagKey, value: cleanVal });
+      }
+    }
+  } catch {
+    // Gracefully ignore if settings table lacks key/value schema
+  }
+}
+
 export async function copyTextToClipboard(text: string): Promise<boolean> {
   if (!text) return false;
   if (

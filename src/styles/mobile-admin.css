@@ -1599,3 +1599,31 @@
   border-color: #b2f2bb;
   color: #1f6f35;
 }
+
+.ma-tags-input {
+  min-height: 54px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--ma-red);
+  font-weight: 600;
+}
+
+.ma-tags-preview {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.ma-tag-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--ma-border);
+  background-color: #f8f9fb;
+  color: var(--ma-text);
+  font-size: 12px;
+  font-weight: 600;
+}
+

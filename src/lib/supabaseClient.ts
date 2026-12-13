@@ -5,6 +5,7 @@ export interface AdminArticle {
   title: string;
   body: string;
   category: string;
+  tags?: string | null;
   image_url: string | null;
   status: "draft" | "published";
   views?: number | null;

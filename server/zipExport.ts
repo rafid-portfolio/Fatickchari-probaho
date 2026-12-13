@@ -1117,6 +1117,7 @@ import {
   getExcerpt,
   loadPublicPortalSnapshot,
   loadSinglePublicArticleDetailed,
+  parseArticleTagsList,
   serializeJsonLd,
   toAbsolutePublicUrl,
 } from "../../../lib/publicPortalData";
@@ -1158,10 +1159,22 @@ export async function generateMetadata({
   const publishedTime = article.published_at || article.created_at;
   const modifiedTime = article.updated_at || publishedTime;
   const absImage = toAbsolutePublicUrl(article.image_url, siteUrl) || \`\${siteUrl}/logo.png\`;
+  const articleTags = parseArticleTagsList(article.tags);
+  const seoKeywords = Array.from(
+    new Set([
+      ...articleTags,
+      article.category,
+      "ফটিকছড়ি",
+      "চট্টগ্রাম",
+      "বাংলা সংবাদ",
+      "দৈনিক ফটিকছড়ি প্রবাহ",
+    ])
+  );
 
   return {
     title: article.title,
     description,
+    keywords: seoKeywords,
     alternates: {
       canonical: canonicalUrl,
     },
@@ -1176,6 +1189,7 @@ export async function generateMetadata({
       publishedTime,
       modifiedTime,
       section: article.category,
+      tags: seoKeywords.slice(0, 10),
       authors: ["নিজস্ব প্রতিবেদক"],
       images: [{ url: absImage, alt: article.title }],
     },
@@ -1257,6 +1271,18 @@ export default async function NewsDetailPage({
     .map((p) => p.trim())
     .filter(Boolean);
 
+  const articleTags = parseArticleTagsList(article.tags);
+  const seoKeywords = Array.from(
+    new Set([
+      ...articleTags,
+      article.category,
+      "ফটিকছড়ি",
+      "চট্টগ্রাম",
+      "বাংলা সংবাদ",
+      "দৈনিক ফটিকছড়ি প্রবাহ",
+    ])
+  );
+
   const newsArticleJsonLd = {
     "@context": "https://schema.org",
     "@graph": [
@@ -1268,6 +1294,7 @@ export default async function NewsDetailPage({
         },
         headline: article.title,
         description: getExcerpt(article.body, 155),
+        keywords: seoKeywords.join(", "),
         image: [absImage],
         datePublished: publishedIso,
         dateModified: modifiedIso,
@@ -1375,6 +1402,15 @@ export default async function NewsDetailPage({
             <a href="/" className="fp-topic-chip">
               সর্বশেষ সংবাদ
             </a>
+            {articleTags.map((tag) => (
+              <a
+                key={tag}
+                href={\`/?q=\${encodeURIComponent(tag)}\`}
+                className="fp-topic-chip"
+              >
+                #{tag}
+              </a>
+            ))}
           </div>
 
           <ArticleShareBar
@@ -2088,6 +2124,7 @@ export interface AdminArticle {
   title: string;
   body: string;
   category: string;
+  tags?: string | null;
   image_url: string | null;
   status: "draft" | "published";
   views?: number | null;
@@ -2271,9 +2308,7 @@ export async function POST(req: NextRequest) {
       const ogTitle = extractMetaContent(rawHtml, ["og:title", "twitter:title"]);
       const htmlTitleMatch = rawHtml.match(/<title[^>]*>([\\s\\S]*?)<\\/title>/i);
       const fallbackTitle = htmlTitleMatch ? stripHtmlTags(htmlTitleMatch[1]) : "";
-      const title = (jsonLd.title || ogTitle || fallbackTitle)
-        .replace(/\\s*[|\\-–—]\\s*(?:Facebook|Prothom Alo|প্রথম আলো).*$/i, "")
-        .trim();
+      const rawTitle = (jsonLd.title || ogTitle || fallbackTitle).trim();
 
       const ogDesc = extractMetaContent(rawHtml, [
         "og:description",
@@ -2281,7 +2316,8 @@ export async function POST(req: NextRequest) {
         "twitter:description",
       ]);
       const extractedParagraphs = isFb ? "" : extractArticleParagraphs(rawHtml);
-      const body = (jsonLd.body || extractedParagraphs || ogDesc || "").trim();
+      const rawBody = (jsonLd.body || extractedParagraphs || ogDesc || "").trim();
+      const cleaned = cleanImportedServerPayload(rawTitle, rawBody);
 
       const ogImage = extractMetaContent(rawHtml, [
         "og:image:secure_url",
@@ -2290,7 +2326,7 @@ export async function POST(req: NextRequest) {
       ]);
       const imageUrl = resolveUrlMaybe(jsonLd.image || ogImage, finalUrl);
 
-      if (!title && !body) {
+      if (!cleaned.title && !cleaned.body) {
         fakeRes.status(200).json({
           ok: false,
           blockedByFacebook: isFb,
@@ -2304,8 +2340,9 @@ export async function POST(req: NextRequest) {
       fakeRes.setHeader("Cache-Control", "no-store");
       fakeRes.status(200).json({
         ok: true,
-        title,
-        body: body || title,
+        title: cleaned.title,
+        body: cleaned.body,
+        tags: cleaned.tags,
         image_url: imageUrl,
         source_url: finalUrl,
       });

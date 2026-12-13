@@ -12,15 +12,20 @@ import {
   ADMIN_CATEGORIES,
   buildArticlePermalink,
   copyTextToClipboard,
+  saveArticleTagsToSettings,
   shareArticleWithOneClick,
   toBanglaDigits,
   uploadImageToMediaBucket,
 } from "./helpers";
 import {
+  cleanImportedNewsContent,
   detectCategoryFromText,
+  formatHashtagsString,
   isFacebookUrl,
   isSingleHttpUrl,
+  parseHashtagTokens,
   parsePastedNewsText,
+  suggestSeoHashtags,
 } from "../../lib/newsImportParser";
 
 interface StoryEditorSheetProps {
@@ -49,6 +54,7 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
   const [title, setTitle] = useState(article?.title || "");
   const [category, setCategory] = useState(article?.category || categoryOptions[0]);
   const [body, setBody] = useState(article?.body || "");
+  const [tagsInput, setTagsInput] = useState(article?.tags || "");
   const [imageUrl, setImageUrl] = useState<string | null>(article?.image_url || null);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -84,6 +90,7 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
       const parsed = parsePastedNewsText(raw, categoryOptions);
       if (parsed.title) setTitle(parsed.title);
       if (parsed.body) setBody(parsed.body);
+      if (parsed.tags) setTagsInput(parsed.tags);
       if (parsed.categoryHint) setCategory(parsed.categoryHint);
 
       // If pasted text also includes a non-Facebook news link, try fetching cover photo silently
@@ -107,9 +114,9 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
 
       setImportFeedback({
         ok: true,
-        text: "পোস্টের লেখা থেকে শিরোনাম ও খবর বসানো হয়েছে। নিচে দেখে ছবি যোগ করে প্রকাশ করুন।",
+        text: "পোস্টের লেখা গুছিয়ে শিরোনাম, খবর ও হ্যাশট্যাগ অটো বসানো হয়েছে! ছবি যাচাই করে প্রকাশ করুন।",
       });
-      onToast("শিরোনাম ও খবর অটো বসানো হয়েছে");
+      onToast("শিরোনাম, খবর ও হ্যাশট্যাগ অটো বসানো হয়েছে");
       return;
     }
 
@@ -125,6 +132,7 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
         ok?: boolean;
         title?: string;
         body?: string;
+        tags?: string;
         image_url?: string | null;
         error?: string;
       };
@@ -138,20 +146,42 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
         return;
       }
 
-      if (data.title) setTitle(data.title);
-      if (data.body) setBody(data.body);
+      const cleaned = cleanImportedNewsContent({
+        rawTitle: data.title || "",
+        rawBody: data.body || "",
+        allowedCategories: categoryOptions,
+      });
+
+      if (cleaned.title) setTitle(cleaned.title);
+      if (cleaned.body) setBody(cleaned.body);
       if (data.image_url) setImageUrl(data.image_url);
-      const catHint = detectCategoryFromText(
-        `${data.title || ""}\n${data.body || ""}`,
-        categoryOptions
-      );
+
+      const mergedTags = formatHashtagsString([
+        ...parseHashtagTokens(data.tags),
+        ...parseHashtagTokens(cleaned.tags),
+      ]);
+      if (mergedTags) {
+        setTagsInput(mergedTags);
+      } else {
+        setTagsInput(
+          suggestSeoHashtags({
+            title: cleaned.title || data.title,
+            body: cleaned.body || data.body,
+            category: cleaned.categoryHint || category,
+          })
+        );
+      }
+
+      const catHint =
+        cleaned.categoryHint ||
+        detectCategoryFromText(`${cleaned.title}\n${cleaned.body}\n${mergedTags}`, categoryOptions);
       if (catHint) setCategory(catHint);
 
       setImportFeedback({
         ok: true,
-        text: "লিংক থেকে শিরোনাম, খবর ও ছবি অটো বসানো হয়েছে! প্রয়োজন হলে সামান্য সম্পাদনা করে প্রকাশ করুন।",
+        text: "লিংক থেকে অপ্রয়োজনীয় লেখা বাদ দিয়ে সুন্দরভাবে শিরোনাম, খবর, ছবি ও হ্যাশট্যাগ বসানো হয়েছে!",
       });
-      onToast("লিংক থেকে খবর অটো বসানো হয়েছে");
+      onToast("লিংক থেকে খবর ও হ্যাশট্যাগ অটো বসানো হয়েছে");
     } catch {
       setImportFeedback({
         ok: false,
@@ -228,10 +258,22 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
     }
   };
 
+  const handleAutoSeoTags = () => {
+    const suggested = suggestSeoHashtags({
+      title,
+      body,
+      category,
+      existingTags: tagsInput,
+    });
+    setTagsInput(suggested);
+    onToast("Google SEO হ্যাশট্যাগ যোগ হয়েছে");
+  };
+
   const handleSave = async (targetStatus: "draft" | "published") => {
     if (!supabase) return;
     const cleanTitle = title.trim();
     const cleanBody = body.trim();
+    const cleanTags = formatHashtagsString(parseHashtagTokens(tagsInput));
 
     if (!cleanTitle || !cleanBody) {
       onToast("শিরোনাম ও খবরের বিস্তারিত লিখুন");
@@ -244,37 +286,54 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
       let savedRecord: AdminArticle | null = null;
       let successMsg = "";
 
+      const basePayload = {
+        title: cleanTitle,
+        body: cleanBody,
+        category,
+        image_url: imageUrl,
+        status: targetStatus,
+        published_at: article
+          ? targetStatus === "published"
+            ? article.published_at || nowIso
+            : article.published_at
+          : targetStatus === "published"
+          ? nowIso
+          : null,
+      };
+
+      const isMissingTagsColError = (msg?: string) =>
+        Boolean(msg && /tags/i.test(msg) && /(column|schema|cache|exist)/i.test(msg));
+
       if (article) {
         const rawId = String(article.id).trim();
         const dbId: string | number =
           /^\d+$/.test(rawId) && Number.isSafeInteger(Number(rawId))
             ? Number(rawId)
             : rawId;
-        const { data, error } = await supabase
+
+        let res = await supabase
           .from("articles")
-          .update({
-            title: cleanTitle,
-            body: cleanBody,
-            category,
-            image_url: imageUrl,
-            status: targetStatus,
-            published_at:
-              targetStatus === "published" ? article.published_at || nowIso : article.published_at,
-          })
+          .update({ ...basePayload, tags: cleanTags })
           .eq("id", dbId)
           .select("*")
           .single();
 
-        if (error) throw new Error(error.message);
-        const rawSaved = (data as AdminArticle) || {
+        if (res.error && isMissingTagsColError(res.error.message)) {
+          res = await supabase
+            .from("articles")
+            .update(basePayload)
+            .eq("id", dbId)
+            .select("*")
+            .single();
+        }
+
+        if (res.error) throw new Error(res.error.message);
+        const rawSaved = (res.data as AdminArticle) || {
           ...article,
-          title: cleanTitle,
-          body: cleanBody,
-          category,
-          image_url: imageUrl,
-          status: targetStatus,
+          ...basePayload,
+          tags: cleanTags,
         };
-        savedRecord = { ...rawSaved, id: String(rawSaved.id) };
+        savedRecord = { ...rawSaved, id: String(rawSaved.id), tags: cleanTags };
         successMsg =
           targetStatus === "published"
             ? article.status === "published"
@@ -282,24 +341,29 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
               : "খবর প্রকাশিত হয়েছে"
             : "খসড়া হিসেবে সংরক্ষিত হয়েছে";
       } else {
-        const { data, error } = await supabase
+        let res = await supabase
           .from("articles")
-          .insert({
-            title: cleanTitle,
-            body: cleanBody,
-            category,
-            image_url: imageUrl,
-            status: targetStatus,
-            published_at: targetStatus === "published" ? nowIso : null,
-          })
+          .insert({ ...basePayload, tags: cleanTags })
           .select("*")
           .single();
 
-        if (error) throw new Error(error.message);
-        const rawSaved = data as AdminArticle;
-        savedRecord = { ...rawSaved, id: String(rawSaved.id) };
+        if (res.error && isMissingTagsColError(res.error.message)) {
+          res = await supabase
+            .from("articles")
+            .insert(basePayload)
+            .select("*")
+            .single();
+        }
+
+        if (res.error) throw new Error(res.error.message);
+        const rawSaved = res.data as AdminArticle;
+        savedRecord = { ...rawSaved, id: String(rawSaved.id), tags: cleanTags };
         successMsg =
           targetStatus === "published" ? "খবর প্রকাশিত হয়েছে" : "খসড়া সংরক্ষিত হয়েছে";
+      }
+
+      if (savedRecord?.id) {
+        await saveArticleTagsToSettings(supabase, savedRecord.id, cleanTags);
       }
 
       await onSaved(successMsg);
@@ -333,6 +397,7 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
           : rawId;
       const { error } = await supabase.from("articles").delete().eq("id", dbId);
       if (error) throw new Error(error.message);
+      await saveArticleTagsToSettings(supabase, rawId, "");
       await onSaved("খবরটি মুছে ফেলা হয়েছে");
       onClose();
     } catch (err) {
@@ -614,6 +679,41 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
               value={body}
               onChange={(e) => setBody(e.target.value)}
             />
+          </div>
+
+          <div className="ma-card">
+            <div className="ma-cat-header-row">
+              <label htmlFor="story-tags" className="ma-label ma-cat-header-label">
+                হ্যাশট্যাগ ও Google SEO ট্যাগ
+              </label>
+              <button
+                type="button"
+                className="ma-cat-reset-btn"
+                onClick={handleAutoSeoTags}
+              >
+                অটো SEO ট্যাগ
+              </button>
+            </div>
+            <textarea
+              id="story-tags"
+              rows={2}
+              className="ma-textarea ma-tags-input"
+              placeholder="#ফটিকছড়ি #চট্টগ্রাম #বাংলাদেশ"
+              value={tagsInput}
+              onChange={(e) => setTagsInput(e.target.value)}
+            />
+            {parseHashtagTokens(tagsInput).length > 0 && (
+              <div className="ma-tags-preview" aria-label="SEO ট্যাগ প্রিভিউ">
+                {parseHashtagTokens(tagsInput).map((tag) => (
+                  <span key={tag} className="ma-tag-badge">
+                    #{tag}
+                  </span>
+                ))}
+              </div>
+            )}
+            <p className="ma-muted-note">
+              পোস্টের হ্যাশট্যাগগুলো এখানে অটো বসে যাবে এবং Google Search ও News SEO-তে ব্যবহৃত হবে।
+            </p>
           </div>
 
           {article && (

@@ -50,6 +50,7 @@ export default async function handler(_req: VercelReq, res: VercelRes) {
     title: string;
     body: string;
     category: string;
+    tags: string[];
     published_at?: string | null;
     created_at: string;
   }> = [];
@@ -61,15 +62,16 @@ export default async function handler(_req: VercelReq, res: VercelRes) {
       const headers = { apikey: sbKey, Authorization: `Bearer ${sbKey}` };
       const [artRes, setRes] = await Promise.all([
         fetch(
-          `${sbUrl}/rest/v1/articles?select=id,title,body,category,published_at,created_at&status=eq.published&order=created_at.desc&limit=100`,
+          `${sbUrl}/rest/v1/articles?select=*&status=eq.published&order=created_at.desc&limit=100`,
           { headers, signal: controller.signal }
         ),
-        fetch(`${sbUrl}/rest/v1/settings?select=*&limit=20`, {
+        fetch(`${sbUrl}/rest/v1/settings?select=*&limit=200`, {
           headers,
           signal: controller.signal,
         }),
       ]);
 
+      const tagsById: Record<string, string> = {};
       if (setRes.ok) {
         const sRows = (await setRes.json()) as Array<Record<string, unknown>>;
         if (Array.isArray(sRows)) {
@@ -79,6 +81,12 @@ export default async function handler(_req: VercelReq, res: VercelRes) {
             String(kvRow?.value || defRow?.site_url || "")
           );
           if (fromDb) siteOrigin = fromDb;
+          for (const r of sRows) {
+            const k = String(r.key || "").trim();
+            if (k.startsWith("article_tags_")) {
+              tagsById[k.slice("article_tags_".length).trim()] = String(r.value || "").trim();
+            }
+          }
         }
       }
 
@@ -88,20 +96,30 @@ export default async function handler(_req: VercelReq, res: VercelRes) {
           title: string;
           body?: string;
           category?: string;
+          tags?: string | null;
           published_at?: string | null;
           created_at: string;
         }>;
         if (Array.isArray(rows)) {
           articles = rows
             .filter((r) => r.id !== null && r.id !== undefined && r.title)
-            .map((r) => ({
-              id: String(r.id),
-              title: String(r.title),
-              body: String(r.body || ""),
-              category: String(r.category || "সংবাদ"),
-              published_at: r.published_at,
-              created_at: r.created_at,
-            }));
+            .map((r) => {
+              const sid = String(r.id);
+              const rawTags = String(r.tags || tagsById[sid] || "").trim();
+              const parsedTags = rawTags
+                .split(/[\n,\s]+/)
+                .map((t) => t.trim().replace(/^#+/, ""))
+                .filter(Boolean);
+              return {
+                id: sid,
+                title: String(r.title),
+                body: String(r.body || ""),
+                category: String(r.category || "সংবাদ"),
+                tags: Array.from(new Set(parsedTags)).slice(0, 6),
+                published_at: r.published_at,
+                created_at: r.created_at,
+              };
+            });
         }
       }
     } catch {
@@ -116,6 +134,10 @@ export default async function handler(_req: VercelReq, res: VercelRes) {
     const pubDate = new Date(a.published_at || a.created_at || Date.now()).toUTCString();
     const cleanBody = a.body.replace(/\s+/g, " ").trim();
     const desc = cleanBody.length > 220 ? `${cleanBody.slice(0, 220).trim()}...` : cleanBody;
+    const tagCategories = a.tags
+      .filter((t) => t !== a.category)
+      .map((t) => `      <category>${escapeXml(t)}</category>`)
+      .join("\n");
     return [
       "    <item>",
       `      <title>${escapeXml(a.title.trim())}</title>`,
@@ -123,6 +145,7 @@ export default async function handler(_req: VercelReq, res: VercelRes) {
       `      <guid isPermaLink="true">${escapeXml(link)}</guid>`,
       `      <pubDate>${escapeXml(pubDate)}</pubDate>`,
       `      <category>${escapeXml(a.category)}</category>`,
+      ...(tagCategories ? [tagCategories] : []),
       `      <description>${escapeXml(desc)}</description>`,
       "    </item>",
     ].join("\n");
