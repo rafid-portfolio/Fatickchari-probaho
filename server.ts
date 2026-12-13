@@ -44,7 +44,7 @@ async function startServer() {
   // Explicit CORS allowlist for decoupled standalone Admin Panel
   const allowedOrigins = (
     process.env.CORS_ORIGINS ||
-    "http://localhost:5173,http://localhost:3001,https://probaho-news.vercel.app,https://probaho-admin-panel.vercel.app"
+    "http://localhost:5173,http://localhost:3001,https://probaho-news.vercel.app,https://dainikfatickchariprobaho.vercel.app,https://probaho-admin-panel.vercel.app"
   )
     .split(",")
     .map((o) => o.trim())

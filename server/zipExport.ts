@@ -1839,6 +1839,7 @@ export async function POST(req: NextRequest) {
       "public/favicon.jpg",
     ],
     ["public/apple-touch-icon.png", "public/apple-touch-icon.png"],
+    ["public/googlef10222a747bd1f99.html", "public/googlef10222a747bd1f99.html"],
   ];
   for (const [srcRel, destRel] of publicMap) {
     const full = path.resolve(ROOT, srcRel);

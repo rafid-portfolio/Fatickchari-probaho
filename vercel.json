@@ -38,7 +38,7 @@
       "destination": "/index.html"
     },
     {
-      "source": "/((?!api/|assets/|sw\\.js$|admin-manifest\\.webmanifest$|.*\\.(?:js|css|png|jpg|jpeg|webp|gif|svg|ico|woff2?|ttf|json|xml|txt|webmanifest)$).*)",
+      "source": "/((?!api/|assets/|sw\\.js$|admin-manifest\\.webmanifest$|google[a-z0-9]+\\.html$|.*\\.(?:js|css|png|jpg|jpeg|webp|gif|svg|ico|woff2?|ttf|json|xml|txt|webmanifest)$).*)",
       "destination": "/index.html"
     }
   ]
