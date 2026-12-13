@@ -1558,4 +1558,44 @@
   border-top: 1px dashed var(--ma-border);
 }
 
+.ma-import-card {
+  border: 1px dashed rgba(230, 0, 0, 0.35);
+  background-color: #fffafa;
+}
 
+.ma-import-textarea {
+  min-height: 76px;
+  font-size: 14px;
+  line-height: 1.5;
+  margin-bottom: 10px;
+}
+
+.ma-import-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ma-import-btn {
+  width: 100%;
+  min-height: 44px;
+}
+
+.ma-import-feedback {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.45;
+  background-color: #fff4e5;
+  border: 1px solid #ffd8a8;
+  color: #8a4b00;
+}
+
+.ma-import-feedback--ok {
+  background-color: #ebfbee;
+  border-color: #b2f2bb;
+  color: #1f6f35;
+}

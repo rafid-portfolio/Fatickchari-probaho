@@ -15,6 +15,7 @@ import { clampString, extractYoutubeEmbedUrl, sanitizeExternalUrl } from "./serv
 // ZIP_EXPORT_BLOCK_START
 import { buildAdminZipBuffer, buildWebsiteZipBuffer } from "./server/zipExport";
 // ZIP_EXPORT_BLOCK_END
+import importNewsHandler from "./api/import-news";
 import { AdPlacement, Advertisement, NewsArticle, OpinionItem, PhotoGalleryItem } from "./src/types/portal";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -527,6 +528,10 @@ async function startServer() {
     }
   });
   // ZIP_EXPORT_BLOCK_END
+
+  app.post("/api/import-news", async (req, res) => {
+    await importNewsHandler(req, res as unknown as Parameters<typeof importNewsHandler>[1]);
+  });
 
   const escapeXml = (val: string) =>
     String(val || "")

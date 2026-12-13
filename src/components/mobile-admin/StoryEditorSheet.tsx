@@ -16,6 +16,12 @@ import {
   toBanglaDigits,
   uploadImageToMediaBucket,
 } from "./helpers";
+import {
+  detectCategoryFromText,
+  isFacebookUrl,
+  isSingleHttpUrl,
+  parsePastedNewsText,
+} from "../../lib/newsImportParser";
 
 interface StoryEditorSheetProps {
   article: AdminArticle | null;
@@ -53,6 +59,10 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
   const [publishedFeedbackMsg, setPublishedFeedbackMsg] = useState("");
   const [linkCopied, setLinkCopied] = useState(false);
 
+  const [smartInput, setSmartInput] = useState("");
+  const [importingNews, setImportingNews] = useState(false);
+  const [importFeedback, setImportFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -60,6 +70,123 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
     const timer = window.setTimeout(() => setDeleteArmed(false), 5000);
     return () => window.clearTimeout(timer);
   }, [deleteArmed]);
+
+  const handleSmartImport = async (overrideInput?: string) => {
+    const raw = (overrideInput ?? smartInput).trim();
+    if (!raw) {
+      onToast("লিংক বা Facebook পোস্টের লেখা পেস্ট করুন");
+      return;
+    }
+
+    setImportFeedback(null);
+
+    if (!isSingleHttpUrl(raw)) {
+      const parsed = parsePastedNewsText(raw, categoryOptions);
+      if (parsed.title) setTitle(parsed.title);
+      if (parsed.body) setBody(parsed.body);
+      if (parsed.categoryHint) setCategory(parsed.categoryHint);
+
+      // If pasted text also includes a non-Facebook news link, try fetching cover photo silently
+      if (parsed.firstUrl && !isFacebookUrl(parsed.firstUrl) && !imageUrl) {
+        try {
+          const resp = await fetch("/api/import-news", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ url: parsed.firstUrl }),
+          });
+          if (resp.ok) {
+            const data = (await resp.json()) as { ok?: boolean; image_url?: string | null };
+            if (data.ok && data.image_url) {
+              setImageUrl(data.image_url);
+            }
+          }
+        } catch {
+          // Ignore silent image enrichment failure
+        }
+      }
+
+      setImportFeedback({
+        ok: true,
+        text: "পোস্টের লেখা থেকে শিরোনাম ও খবর বসানো হয়েছে। নিচে দেখে ছবি যোগ করে প্রকাশ করুন।",
+      });
+      onToast("শিরোনাম ও খবর অটো বসানো হয়েছে");
+      return;
+    }
+
+    setImportingNews(true);
+    try {
+      const resp = await fetch("/api/import-news", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: raw }),
+      });
+
+      const data = (await resp.json()) as {
+        ok?: boolean;
+        title?: string;
+        body?: string;
+        image_url?: string | null;
+        error?: string;
+      };
+
+      if (!resp.ok || !data.ok) {
+        const msg =
+          data.error ||
+          "এই লিংক থেকে অটো খবর আনা যায়নি। পোস্টের লেখাটি কপি করে এখানে পেস্ট করুন।";
+        setImportFeedback({ ok: false, text: msg });
+        onToast("লিংক থেকে তথ্য পাওয়া যায়নি");
+        return;
+      }
+
+      if (data.title) setTitle(data.title);
+      if (data.body) setBody(data.body);
+      if (data.image_url) setImageUrl(data.image_url);
+      const catHint = detectCategoryFromText(
+        `${data.title || ""}\n${data.body || ""}`,
+        categoryOptions
+      );
+      if (catHint) setCategory(catHint);
+
+      setImportFeedback({
+        ok: true,
+        text: "লিংক থেকে শিরোনাম, খবর ও ছবি অটো বসানো হয়েছে! প্রয়োজন হলে সামান্য সম্পাদনা করে প্রকাশ করুন।",
+      });
+      onToast("লিংক থেকে খবর অটো বসানো হয়েছে");
+    } catch {
+      setImportFeedback({
+        ok: false,
+        text: "লিংকটি লোড করা যায়নি। পোস্টের লেখাটি কপি করে এই বক্সে পেস্ট করুন।",
+      });
+      onToast("লিংক লোড ব্যর্থ হয়েছে");
+    } finally {
+      setImportingNews(false);
+    }
+  };
+
+  const handleClipboardImagePaste = async (e: React.ClipboardEvent) => {
+    if (!supabase || uploadingPhoto) return;
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      if (item.type && item.type.startsWith("image/")) {
+        const file = item.getAsFile();
+        if (!file) continue;
+        e.preventDefault();
+        setUploadingPhoto(true);
+        try {
+          const uploadedUrl = await uploadImageToMediaBucket(supabase, file, "articles");
+          setImageUrl(uploadedUrl);
+          onToast("ক্লিপবোর্ড থেকে ছবি আপলোড হয়েছে");
+        } catch (err) {
+          onToast(err instanceof Error ? err.message : "ছবি আপলোড ব্যর্থ হয়েছে");
+        } finally {
+          setUploadingPhoto(false);
+        }
+        return;
+      }
+    }
+  };
 
   const handlePhotoChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -344,8 +471,51 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
         </div>
       </header>
 
-      <div className="ma-sheet-body">
+      <div className="ma-sheet-body" onPaste={handleClipboardImagePaste}>
         <div className="ma-sheet-container">
+          {!article && (
+            <div className="ma-card ma-import-card">
+              <label htmlFor="story-smart-import" className="ma-label">
+                লিংক বা Facebook পোস্ট থেকে অটো খবর বসান
+              </label>
+              <textarea
+                id="story-smart-import"
+                rows={3}
+                className="ma-textarea ma-import-textarea"
+                placeholder="যেকোনো নিউজের লিংক অথবা Facebook থেকে কপি করা পোস্টের লেখা এখানে পেস্ট করুন..."
+                value={smartInput}
+                onChange={(e) => setSmartInput(e.target.value)}
+                onPaste={(e) => {
+                  const pasted = e.clipboardData?.getData("text");
+                  if (pasted && pasted.trim()) {
+                    window.setTimeout(() => {
+                      void handleSmartImport(pasted);
+                    }, 30);
+                  }
+                }}
+              />
+              <div className="ma-import-actions">
+                <button
+                  type="button"
+                  className="ma-btn-primary ma-import-btn"
+                  onClick={() => void handleSmartImport()}
+                  disabled={importingNews}
+                >
+                  {importingNews ? "খবর আনা হচ্ছে..." : "অটো বসাও"}
+                </button>
+              </div>
+              {importFeedback && (
+                <div
+                  className={`ma-import-feedback ${
+                    importFeedback.ok ? "ma-import-feedback--ok" : ""
+                  }`}
+                >
+                  {importFeedback.text}
+                </div>
+              )}
+            </div>
+          )}
+
           {article && isEditingPublished && (
             <div className="ma-card">
               <div className="ma-ga-header">
