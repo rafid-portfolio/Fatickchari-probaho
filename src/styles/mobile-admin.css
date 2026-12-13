@@ -1592,6 +1592,8 @@
   background-color: #fff4e5;
   border: 1px solid #ffd8a8;
   color: #8a4b00;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .ma-import-feedback--ok {

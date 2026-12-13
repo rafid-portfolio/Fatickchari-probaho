@@ -24,6 +24,7 @@ import {
   isFacebookLoginBoilerplate,
   isFacebookUrl,
   isSingleHttpUrl,
+  isSystemImportNotice,
   parseHashtagTokens,
   parsePastedNewsText,
   suggestSeoHashtags,
@@ -107,7 +108,18 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
     setImportFeedback(null);
 
     if (!isSingleHttpUrl(raw)) {
+      if (isSystemImportNotice(raw)) {
+        setSmartInput("");
+        setImportFeedback({
+          ok: false,
+          text: "এটি আমাদের সিস্টেমের সতর্কবার্তা — খবরের লেখা নয়! সরাসরি Facebook পোস্টটি খুলে মূল লেখা কপি করে এখানে পেস্ট করুন।",
+        });
+        onToast("মূল Facebook পোস্টের লেখা পেস্ট করুন");
+        return;
+      }
+
       if (isFacebookLoginBoilerplate(raw)) {
+        setSmartInput("");
         setImportFeedback({
           ok: false,
           text: "এটি Facebook-এর লগ-ইন লেখা, খবরের পোস্ট নয়। Facebook পোস্টের মূল লেখা ও ক্যাপশন কপি করে এখানে পেস্ট করুন।",
@@ -185,6 +197,7 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
 
       const data = (await resp.json()) as {
         ok?: boolean;
+        blockedByFacebook?: boolean;
         title?: string;
         body?: string;
         tags?: string;
@@ -195,12 +208,14 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
       };
 
       const rawCombined = `${data.title || ""}\n${data.body || ""}`.trim();
-      const gotBoilerplate =
-        Boolean(rawCombined) &&
-        isFacebookLoginBoilerplate(data.title || "") &&
-        isFacebookLoginBoilerplate(data.body || data.title || "");
+      const hasRealTitle = Boolean(data.title?.trim()) && !isFacebookLoginBoilerplate(data.title || "");
+      const hasRealBody = Boolean(data.body?.trim()) && !isFacebookLoginBoilerplate(data.body || "");
+      const gotBoilerplate = Boolean(rawCombined) && !hasRealTitle && !hasRealBody;
 
       if (!resp.ok || !data.ok || gotBoilerplate) {
+        if (gotBoilerplate || data.blockedByFacebook || (resp.ok && !data.ok)) {
+          setSmartInput("");
+        }
         const msg = gotBoilerplate
           ? "Facebook এই লিংকে লগ-ইন পেজ দেখিয়েছে (নিরাপত্তা সীমা)। পোস্টের মূল লেখাটি কপি করে এই বক্সে পেস্ট করুন এবং ছবিটি কপি/গ্যালারি থেকে যোগ করুন — শিরোনাম, খবর ও হ্যাশট্যাগ অটো বসে যাবে!"
           : data.error ||
@@ -661,8 +676,22 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
                 onPaste={(e) => {
                   const pasted = e.clipboardData?.getData("text");
                   if (pasted && pasted.trim()) {
-                    window.setTimeout(() => {
+                    const currentTrimmed = smartInput.trim();
+                    if (
+                      !currentTrimmed ||
+                      isSingleHttpUrl(currentTrimmed) ||
+                      isSingleHttpUrl(pasted.trim()) ||
+                      isSystemImportNotice(pasted)
+                    ) {
+                      e.preventDefault();
+                      setSmartInput(pasted.trim());
                       void handleSmartImport(pasted);
+                      return;
+                    }
+                    const targetEl = e.currentTarget;
+                    window.setTimeout(() => {
+                      const fullVal = targetEl.value.trim();
+                      void handleSmartImport(fullVal || pasted);
                     }, 30);
                   }
                 }}

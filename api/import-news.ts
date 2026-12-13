@@ -124,12 +124,26 @@ async function assertSafeOutboundUrl(urlStr: string): Promise<URL> {
   return parsed;
 }
 
-async function safeFetchWithRedirectCheck(
+async function safeFetchWithRedirectMeta(
   urlStr: string,
   init: RequestInit,
   maxRedirects = 7
-): Promise<Response> {
+): Promise<{ response: Response; lastNonLoginUrl: string | null }> {
   let currentUrl = urlStr;
+  let lastNonLoginUrl: string | null = null;
+  const recordHop = (candidate: string) => {
+    try {
+      const u = new URL(candidate);
+      if (u.pathname.includes("/login") || u.pathname.includes("/checkpoint")) return;
+      if (!lastNonLoginUrl || !/\/share\/|fb\.watch/i.test(candidate)) {
+        lastNonLoginUrl = candidate;
+      }
+    } catch {
+      // Ignore malformed URL
+    }
+  };
+  recordHop(currentUrl);
+
   for (let hop = 0; hop <= maxRedirects; hop++) {
     await assertSafeOutboundUrl(currentUrl);
     const resp = await fetch(currentUrl, {
@@ -138,18 +152,28 @@ async function safeFetchWithRedirectCheck(
     });
     if (resp.status >= 300 && resp.status < 400) {
       const loc = resp.headers.get("location");
-      if (!loc) return resp;
+      if (!loc) return { response: resp, lastNonLoginUrl };
       const nextUrl = new URL(loc, currentUrl).toString();
       await assertSafeOutboundUrl(nextUrl);
+      recordHop(nextUrl);
       currentUrl = nextUrl;
       continue;
     }
     if (!resp.url) {
       Object.defineProperty(resp, "url", { value: currentUrl, configurable: true });
     }
-    return resp;
+    return { response: resp, lastNonLoginUrl };
   }
   throw new Error("Too many redirects");
+}
+
+async function safeFetchWithRedirectCheck(
+  urlStr: string,
+  init: RequestInit,
+  maxRedirects = 7
+): Promise<Response> {
+  const { response } = await safeFetchWithRedirectMeta(urlStr, init, maxRedirects);
+  return response;
 }
 
 async function verifyAdminRequestAuth(req: VercelReq): Promise<{ ok: boolean; status: number; error?: string }> {
@@ -286,19 +310,33 @@ function isPlaceholderImageUrl(rawUrl: string): boolean {
 
 function unwrapFacebookLoginNext(urlStr: string): string | null {
   try {
-    const u = new URL(urlStr);
-    if (!isFacebookHostname(u.hostname)) return null;
-    if (!u.pathname.includes("/login")) return null;
-    const nextParam = u.searchParams.get("next");
-    if (!nextParam) return null;
-    const decoded = new URL(nextParam, "https://www.facebook.com");
-    if (
-      (decoded.protocol === "https:" || decoded.protocol === "http:") &&
-      isFacebookHostname(decoded.hostname) &&
-      !decoded.pathname.includes("/login")
-    ) {
-      decoded.hostname = "www.facebook.com";
-      return decoded.toString();
+    let curr = urlStr;
+    for (let depth = 0; depth < 3; depth++) {
+      const u = new URL(curr);
+      if (!isFacebookHostname(u.hostname)) return depth > 0 ? curr : null;
+      const isSharer = u.pathname.includes("/sharer");
+      const isLogin = u.pathname.includes("/login");
+      if (!isLogin && !isSharer) {
+        return depth > 0 ? curr : null;
+      }
+      const nextParam =
+        u.searchParams.get("next") ||
+        (isSharer ? u.searchParams.get("u") : null) ||
+        u.searchParams.get("share_url");
+      if (!nextParam) return null;
+      const decoded = new URL(nextParam, "https://www.facebook.com");
+      if (
+        (decoded.protocol === "https:" || decoded.protocol === "http:") &&
+        isFacebookHostname(decoded.hostname)
+      ) {
+        decoded.hostname = "www.facebook.com";
+        curr = decoded.toString();
+        if (!decoded.pathname.includes("/login") && !decoded.pathname.includes("/sharer")) {
+          return curr;
+        }
+      } else {
+        return null;
+      }
     }
     return null;
   } catch {
@@ -310,8 +348,11 @@ function normalizeTargetUrl(rawUrl: string): URL {
   let u = new URL(rawUrl.replace(/[\u200B-\u200F\uFEFF]/g, "").trim());
   const h = u.hostname.toLowerCase();
 
-  // Unwrap Facebook outbound redirector l.facebook.com/l.php?u=...
-  if ((h === "l.facebook.com" || h === "lm.facebook.com") && u.searchParams.get("u")) {
+  // Unwrap Facebook outbound redirector l.facebook.com/l.php?u=... or sharer.php?u=...
+  if (
+    (h === "l.facebook.com" || h === "lm.facebook.com" || u.pathname.includes("/sharer")) &&
+    u.searchParams.get("u")
+  ) {
     try {
       const unwrapped = new URL(u.searchParams.get("u")!);
       if (unwrapped.protocol === "http:" || unwrapped.protocol === "https:") {
@@ -538,10 +579,14 @@ function extractFacebookEmbeddedPost(html: string): { text: string; image: strin
   const considerText = (raw: string, priority: number) => {
     const clean = String(raw || "").trim();
     if (clean.length < 20 || isFacebookBoilerplateText(clean)) return;
+    const isLongerUpgrade =
+      !/(\.\.\.|…)\s*$/.test(clean) &&
+      ((bestText.length < 100 && clean.length > bestText.length + 35) ||
+        clean.length > bestText.length + 80);
     if (
       priority > bestPriority ||
       (priority === bestPriority && clean.length > bestText.length) ||
-      (clean.length > bestText.length + 80 && !/(?:\.\.\.|…)$/.test(clean))
+      isLongerUpgrade
     ) {
       bestText = clean;
       bestPriority = priority;
@@ -722,10 +767,10 @@ const NOISE_ONLY_LINE_RE =
   /^(?:দৈনিক ফটিকছড়ি প্রবাহ|দৈনিক ফটিকছড়ি প্রবাহ|Dainik Fatickchari Probaho|Fatickchari Probaho|Facebook|ফেসবুক|See more\.?|See less\.?|আরও দেখুন\.?|আরও পড়ুন\.?|আরও পড়ুন\.?|বিস্তারিত দেখুন\.?|বিস্তারিত পড়ুন\.?|Follow|ফলো করুন|Like|Comment|Share|Log in|Sign up|Watch more)$/iu;
 
 const FB_LOGIN_EXACT_RE =
-  /^(?:log\s*in(?:\s+or\s+sign\s+up)?(?:\s+to\s+(?:view|facebook))?|log\s*into\s*facebook|facebook|facebook\s*[-–—|]\s*log\s*in.*|video|reels?|watch|error|redirecting\.{0,3})$/iu;
+  /^(?:log\s*in(?:\s+or\s+sign\s+up)?(?:\s+to\s+(?:view|facebook))?|log\s*into\s*facebook|facebook|facebook\s*[-–—|]\s*log\s*in.*|video|reels?|watch|error|redirecting\.{0,3}|sorry,?\s*something\s+went\s+wrong\.?|page\s+isn['’]?t\s+available\.?)$/iu;
 
 const FB_LOGIN_SUBSTRING_RE =
-  /(?:log\s*into\s*facebook\s+to\s+start\s+sharing|see\s+posts,\s*photos\s+and\s+more\s+on\s+facebook|log\s*in\s+or\s+sign\s+up\s+to\s+view|create\s+an\s+account\s+or\s+log\s*into\s*facebook|connect\s+with\s+friends\s+and\s+the\s+world\s+around\s+you\s+on\s+facebook|you\s+must\s+log\s*in\s+to\s+continue|this\s+(?:content|video|facebook\s+post)\s+isn['’]?t\s+available|this\s+facebook\s+post\s+is\s+no\s+longer\s+available|facebook-এ\s*লগ\s*ইন\s*করুন|ফেসবুকে\s*লগ\s*ইন\s*করুন|বন্ধু,\s*পরিবার\s*(?:এবং|ও)\s*পরিচিত\s*ব্যক্তিদের\s*সাথে\s*যোগাযোগ|যোগাযোগ\s*এবং\s*শে[য়য়]ার\s*করা\s*শুরু\s*করতে|facebook-এ\s*পোস্ট,\s*ফটো|দেখার\s*জন্য\s*লগ\s*ইন\s*করুন|আরও\s*দেখতে\s*লগ\s*ইন\s*করুন|অ্যাকাউন্ট\s*তৈরি\s*করুন\s*বা\s*facebook|আপনার\s*facebook\s*অ্যাকাউন্ট|ব্রাউজারটি\s*সমর্থিত\s*ন[য়য়]|javascript\s+is\s+not\s+available)/iu;
+  /(?:log\s*into\s*facebook\s+to\s+start\s+sharing|see\s+posts,\s*photos\s+and\s+more\s+on\s+facebook|log\s*in\s+or\s+sign\s+up\s+to\s+view|create\s+an\s+account\s+or\s+log\s*into\s+facebook|connect\s+with\s+friends\s+and\s+the\s+world\s+around\s+you\s+on\s+facebook|you\s+must\s+log\s*in\s+to\s+continue|this\s+(?:content|video|facebook\s+post)\s+isn['’]?t\s+available|this\s+facebook\s+post\s+is\s+no\s+longer\s+available|facebook-এ\s*লগ\s*ইন\s*করুন|ফেসবুকে\s*লগ\s*ইন\s*করুন|বন্ধু,\s*পরিবার\s*(?:এবং|ও)\s*পরিচিত\s*ব্যক্তিদের\s*সাথে\s*যোগাযোগ|যোগাযোগ\s*এবং\s*শে(?:য়|\u09DF)ার\s*করা\s*শুরু\s*করতে|facebook-এ\s*পোস্ট,\s*ফটো|দেখার\s*জন্য\s*লগ\s*ইন\s*করুন|আরও\s*দেখতে\s*লগ\s*ইন\s*করুন|অ্যাকাউন্ট\s*তৈরি\s*করুন\s*বা\s*facebook|আপনার\s*facebook\s*অ্যাকাউন্ট|ব্রাউজারটি\s*সমর্থিত\s*ন(?:য়|\u09DF)|javascript\s+is\s+not\s+available)/iu;
 
 function isFacebookBoilerplateText(text: string): boolean {
   const t = String(text || "").normalize("NFC").replace(/\s+/g, " ").trim();
@@ -882,7 +927,7 @@ async function fetchAndParseUrl(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const response = await safeFetchWithRedirectCheck(urlStr, {
+    const { response, lastNonLoginUrl } = await safeFetchWithRedirectMeta(urlStr, {
       method: "GET",
       signal: controller.signal,
       headers,
@@ -893,6 +938,10 @@ async function fetchAndParseUrl(
       finalUrl.includes("facebook.com/login") ||
       finalUrl.includes("facebook.com/checkpoint");
     const unwrappedNextUrl = isFb ? unwrapFacebookLoginNext(finalUrl) : null;
+    const hopCanonical =
+      isFb && lastNonLoginUrl && !/\/share\/|fb\.watch/i.test(lastNonLoginUrl)
+        ? cleanFacebookCanonicalUrl(lastNonLoginUrl)
+        : null;
 
     if (!response.ok && response.status >= 400) {
       return null;
@@ -900,7 +949,7 @@ async function fetchAndParseUrl(
 
     const rawHtml = (await response.text()).slice(0, 4_500_000);
     const metaCanonical = isFb ? extractCanonicalUrlFromHtml(rawHtml, finalUrl) : null;
-    const resolvedCanonical = unwrappedNextUrl || metaCanonical;
+    const resolvedCanonical = unwrappedNextUrl || metaCanonical || hopCanonical;
     const jsonLd = extractJsonLdNews(rawHtml);
     const ogTitle = extractMetaContent(rawHtml, ["og:title", "twitter:title"]);
     const htmlTitleMatch = rawHtml.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
@@ -970,7 +1019,7 @@ async function fetchFacebookPluginEndpoint(
   endpoint: "post.php" | "video.php"
 ): Promise<ExtractedHtmlNews | null> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 3200);
+  const timer = setTimeout(() => controller.abort(), 4000);
   try {
     const cleanHref = cleanFacebookCanonicalUrl(urlStr);
     const pluginUrl = `https://www.facebook.com/plugins/${endpoint}?href=${encodeURIComponent(cleanHref)}&show_text=true&width=500`;
@@ -1055,13 +1104,21 @@ async function fetchFacebookPluginEndpoint(
 }
 
 async function fetchFacebookPluginFallback(urlStr: string): Promise<ExtractedHtmlNews | null> {
-  const isVideoLike = /\/(?:reel|watch|videos?)\//i.test(urlStr);
+  const cleanUrl = cleanFacebookCanonicalUrl(urlStr);
+  const reelMatch = cleanUrl.match(/\/reel\/(\d+)/i);
+  const isVideoLike = Boolean(reelMatch) || /\/(?:watch|videos?)\//i.test(cleanUrl);
   const endpoints: Array<"post.php" | "video.php"> = isVideoLike
     ? ["video.php", "post.php"]
     : ["post.php", "video.php"];
-  const results = await Promise.all(
-    endpoints.map((ep) => fetchFacebookPluginEndpoint(urlStr, ep))
+  const tasks: Array<Promise<ExtractedHtmlNews | null>> = endpoints.map((ep) =>
+    fetchFacebookPluginEndpoint(cleanUrl, ep)
   );
+  if (reelMatch?.[1]) {
+    tasks.push(
+      fetchFacebookPluginEndpoint(`https://www.facebook.com/watch/?v=${reelMatch[1]}`, "video.php")
+    );
+  }
+  const results = await Promise.all(tasks);
   let best: ExtractedHtmlNews | null = null;
   for (const r of results) {
     if (!r) continue;
@@ -1329,12 +1386,12 @@ export default async function handler(req: VercelReq, res: VercelRes) {
 
       // Stage 1 (parallel): resolve canonical URL + OG metadata + direct Chrome/plugin if already canonical
       const stage1Tasks: Array<Promise<ExtractedHtmlNews | null>> = [
-        fetchAndParseUrl(targetUrl.toString(), fbCrawlerHdrs, true, 2600),
+        fetchAndParseUrl(targetUrl.toString(), fbCrawlerHdrs, true, 3400),
       ];
       if (!isShareOrShortLink) {
         const cleanDirect = cleanFacebookCanonicalUrl(targetUrl.toString());
         stage1Tasks.push(
-          fetchAndParseUrl(cleanDirect, chromeDesktopHdrs, true, 2800),
+          fetchAndParseUrl(cleanDirect, chromeDesktopHdrs, true, 3400),
           fetchFacebookPluginFallback(cleanDirect)
         );
       }
@@ -1378,9 +1435,9 @@ export default async function handler(req: VercelReq, res: VercelRes) {
         })();
 
         const stage2Tasks: Array<Promise<ExtractedHtmlNews | null>> = [
-          fetchAndParseUrl(canonicalClean, chromeDesktopHdrs, true, 2900),
-          fetchAndParseUrl(mbasicUrl, androidMobileHdrs, true, 2900),
-          fetchAndParseUrl(mobileUrl, androidMobileHdrs, true, 2900),
+          fetchAndParseUrl(canonicalClean, chromeDesktopHdrs, true, 3600),
+          fetchAndParseUrl(mbasicUrl, androidMobileHdrs, true, 3600),
+          fetchAndParseUrl(mobileUrl, androidMobileHdrs, true, 3600),
           fetchFacebookPluginFallback(canonicalClean),
         ];
         const stage2Results = await Promise.allSettled(stage2Tasks);
