@@ -2,14 +2,21 @@ import { useEffect, useState } from "react";
 import { MobileAdminApp } from "./components/mobile-admin/MobileAdminApp";
 import { PublicPortalRouter } from "./components/public-portal/PublicPortalRouter";
 
-export default function App() {
-  const [isAdminRoute, setIsAdminRoute] = useState<boolean>(() =>
-    window.location.pathname.startsWith("/admin")
+function checkIsAdminContext(): boolean {
+  if (typeof window === "undefined") return false;
+  const host = window.location.hostname.toLowerCase();
+  return (
+    window.location.pathname.startsWith("/admin") ||
+    host.includes("probaho-admin")
   );
+}
+
+export default function App() {
+  const [isAdminRoute, setIsAdminRoute] = useState<boolean>(checkIsAdminContext);
 
   useEffect(() => {
     const onPopState = () => {
-      setIsAdminRoute(window.location.pathname.startsWith("/admin"));
+      setIsAdminRoute(checkIsAdminContext());
     };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);

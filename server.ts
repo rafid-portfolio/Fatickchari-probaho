@@ -493,6 +493,23 @@ async function startServer() {
       return res.status(500).json({ error: "Failed to build Admin Panel ZIP package." });
     }
   });
+
+  // Direct template package download for deploying the standalone Admin Panel PWA
+  app.get("/api/download/admin-panel.zip", async (_req, res) => {
+    try {
+      const buffer = await buildAdminZipBuffer();
+      res.setHeader("Content-Type", "application/zip");
+      res.setHeader(
+        "Content-Disposition",
+        'attachment; filename="dainik-fatickchari-probaho-admin-panel.zip"'
+      );
+      res.setHeader("Cache-Control", "no-store");
+      return res.send(buffer);
+    } catch (err) {
+      console.error("Direct Admin ZIP download failed:", err);
+      return res.status(500).json({ error: "Failed to build Admin Panel ZIP package." });
+    }
+  });
   // ZIP_EXPORT_BLOCK_END
 
   if (process.env.NODE_ENV !== "production") {
