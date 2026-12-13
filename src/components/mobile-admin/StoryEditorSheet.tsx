@@ -259,6 +259,9 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
       if (catHint) setCategory(catHint);
 
       const bodyTruncated = Boolean(data.body_truncated);
+      if (bodyTruncated) {
+        setSmartInput("");
+      }
       setImportFeedback({
         ok: !bodyTruncated && hasImportedImage,
         text: bodyTruncated

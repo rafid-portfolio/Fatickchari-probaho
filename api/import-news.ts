@@ -127,7 +127,7 @@ async function assertSafeOutboundUrl(urlStr: string): Promise<URL> {
 async function safeFetchWithRedirectCheck(
   urlStr: string,
   init: RequestInit,
-  maxRedirects = 4
+  maxRedirects = 7
 ): Promise<Response> {
   let currentUrl = urlStr;
   for (let hop = 0; hop <= maxRedirects; hop++) {
@@ -366,6 +366,113 @@ function stripHtmlTags(html: string): string {
   );
 }
 
+function stripHtmlTagsPreserveBreaks(html: string): string {
+  return decodeHtmlEntities(
+    html
+      .replace(/<script[\s\S]*?<\/script>/gi, " ")
+      .replace(/<style[\s\S]*?<\/style>/gi, " ")
+      .replace(/<br\s*\/?>/gi, "\n")
+      .replace(/<\/(?:p|div|li|h[1-6]|blockquote)>/gi, "\n\n")
+      .replace(/<[^>]+>/g, " ")
+      .replace(/[ \t\f\v]+/g, " ")
+      .replace(/ *\n */g, "\n")
+      .replace(/\n{3,}/g, "\n\n")
+      .trim()
+  );
+}
+
+function cleanFacebookCanonicalUrl(rawUrl: string): string {
+  try {
+    const u = new URL(rawUrl);
+    if (!isFacebookHostname(u.hostname)) return rawUrl;
+    const h = u.hostname.toLowerCase();
+    if (
+      h === "m.facebook.com" ||
+      h === "mbasic.facebook.com" ||
+      h === "web.facebook.com" ||
+      h === "mobile.facebook.com" ||
+      h === "touch.facebook.com"
+    ) {
+      u.hostname = "www.facebook.com";
+    }
+    for (const param of [
+      "fbclid",
+      "mibextid",
+      "rdid",
+      "ref",
+      "refsrc",
+      "sfnsn",
+      "share_url",
+      "wtsid",
+      "_rdr",
+    ]) {
+      u.searchParams.delete(param);
+    }
+    for (const key of Array.from(u.searchParams.keys())) {
+      if (key.startsWith("__cft__") || key.startsWith("__tn__") || key.startsWith("utm_")) {
+        u.searchParams.delete(key);
+      }
+    }
+    return u.toString();
+  } catch {
+    return rawUrl;
+  }
+}
+
+function extractCanonicalUrlFromHtml(html: string, baseUrl: string): string | null {
+  const ogUrl = extractMetaContent(html, ["og:url", "twitter:url"]);
+  const canonicalMatch =
+    html.match(/<link[^>]+rel=["']canonical["'][^>]+href=["']([^"']*)["'][^>]*>/i) ||
+    html.match(/<link[^>]+href=["']([^"']*)["'][^>]+rel=["']canonical["'][^>]*>/i);
+  const raw = ogUrl || (canonicalMatch?.[1] ? decodeHtmlEntities(canonicalMatch[1].trim()) : "");
+  if (!raw) return null;
+  try {
+    const resolved = new URL(raw, baseUrl);
+    if (resolved.protocol !== "http:" && resolved.protocol !== "https:") return null;
+    if (resolved.pathname.includes("/login") || resolved.pathname.includes("/checkpoint")) {
+      return null;
+    }
+    return cleanFacebookCanonicalUrl(resolved.toString());
+  } catch {
+    return null;
+  }
+}
+
+function extractPostMessageContainerHtml(html: string): string | null {
+  const openTagRe =
+    /<div\b[^>]*(?:class=["'][^"']*(?:userContent|_5pbx|post_message)[^"']*["']|data-testid=["']post_message["'])[^>]*>/gi;
+  let match: RegExpExecArray | null;
+  while ((match = openTagRe.exec(html)) !== null) {
+    const startIdx = match.index + match[0].length;
+    const tagRe = /<(\/?)div\b[^>]*>/gi;
+    tagRe.lastIndex = startIdx;
+    let depth = 1;
+    let tagMatch: RegExpExecArray | null;
+    while ((tagMatch = tagRe.exec(html)) !== null) {
+      if (tagMatch[1] === "/") {
+        depth -= 1;
+        if (depth === 0) {
+          return html.slice(startIdx, tagMatch.index);
+        }
+      } else if (!tagMatch[0].endsWith("/>")) {
+        depth += 1;
+      }
+    }
+    return html.slice(startIdx, Math.min(html.length, startIdx + 120_000));
+  }
+  return null;
+}
+
+function stripFacebookHiddenEllipsis(html: string): string {
+  return html
+    .replace(
+      /<span[^>]+class=["'][^"']*text_exposed_hide[^"']*["'][^>]*>[^<]*(?:<span[^>]*>[^<]*<\/span>[^<]*)*<\/span>/gi,
+      ""
+    )
+    .replace(/<span[^>]+class=["'][^"']*see_more_link[^"']*["'][^>]*>[\s\S]*?<\/span>/gi, "")
+    .replace(/<a[^>]+class=["'][^"']*see_more_link[^"']*["'][^>]*>[\s\S]*?<\/a>/gi, "");
+}
+
 function extractMetaContent(html: string, keys: string[]): string {
   for (const key of keys) {
     const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -460,29 +567,24 @@ function extractFacebookEmbeddedPost(html: string): { text: string; image: strin
   );
   for (const sm of scriptMatches) {
     const rawJson = sm[1]?.trim();
-    if (!rawJson || rawJson.length < 30 || rawJson.length > 900_000) continue;
+    if (!rawJson || rawJson.length < 30 || rawJson.length > 2_500_000) continue;
     try {
       const parsed = JSON.parse(rawJson) as unknown;
       const walk = (node: unknown, depth: number, inStory: boolean, inComments: boolean) => {
-        if (!node || typeof node !== "object" || depth > 28) return;
+        if (!node || typeof node !== "object" || depth > 45) return;
         if (Array.isArray(node)) {
-          for (let i = 0; i < node.length && i < 60; i++) {
+          for (let i = 0; i < node.length && i < 250; i++) {
             walk(node[i], depth + 1, inStory, inComments);
           }
           return;
         }
         const rec = node as Record<string, unknown>;
 
-        if (
-          !inComments &&
-          rec.message &&
-          typeof rec.message === "object" &&
-          typeof (rec.message as Record<string, unknown>).text === "string"
-        ) {
-          considerText(
-            String((rec.message as Record<string, unknown>).text),
-            inStory ? 2 : 1
-          );
+        for (const msgKey of ["message", "story_message", "text_with_entities"]) {
+          const msgObj = rec[msgKey] as Record<string, unknown> | undefined;
+          if (!inComments && msgObj && typeof msgObj === "object" && typeof msgObj.text === "string") {
+            considerText(String(msgObj.text), inStory ? 2 : 1);
+          }
         }
 
         if (typeof rec.playable_video_thumbnail_url === "string") {
@@ -530,8 +632,8 @@ function extractFacebookEmbeddedPost(html: string): { text: string; image: strin
 
   // 2. Regex fallback across all inline message blocks (handles non-strict-JSON script payloads)
   const textPatterns = [
-    /"message"\s*:\s*\{[^{}]{0,500}"text"\s*:\s*"((?:\\.|[^"\\]){20,12000})"/gi,
-    /"comet_sections"[\s\S]{0,900}?"text"\s*:\s*"((?:\\.|[^"\\]){20,12000})"/gi,
+    /"message"\s*:\s*\{[^{}]{0,500}"text"\s*:\s*"((?:\\.|[^"\\]){20,25000})"/gi,
+    /"comet_sections"[\s\S]{0,1200}?"text"\s*:\s*"((?:\\.|[^"\\]){20,25000})"/gi,
   ];
   for (const re of textPatterns) {
     for (const m of html.matchAll(re)) {
@@ -542,6 +644,16 @@ function extractFacebookEmbeddedPost(html: string): { text: string; image: strin
       } catch {
         // Ignore decode failure
       }
+    }
+  }
+
+  // 3. Static/mbasic HTML fallback inside <div data-ft> / post_message / _5pbx / userContent
+  if (!bestText || /(?:\.\.\.|…)\s*$/.test(bestText)) {
+    const bodyHtml = extractPostMessageContainerHtml(html);
+    if (bodyHtml) {
+      const cleanedHtml = stripFacebookHiddenEllipsis(bodyHtml);
+      const txt = stripHtmlTagsPreserveBreaks(cleanedHtml);
+      considerText(txt, 2);
     }
   }
 
@@ -786,16 +898,19 @@ async function fetchAndParseUrl(
       return null;
     }
 
-    const rawHtml = (await response.text()).slice(0, 1_500_000);
+    const rawHtml = (await response.text()).slice(0, 4_500_000);
+    const metaCanonical = isFb ? extractCanonicalUrlFromHtml(rawHtml, finalUrl) : null;
+    const resolvedCanonical = unwrappedNextUrl || metaCanonical;
     const jsonLd = extractJsonLdNews(rawHtml);
     const ogTitle = extractMetaContent(rawHtml, ["og:title", "twitter:title"]);
     const htmlTitleMatch = rawHtml.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
     const fallbackTitle = htmlTitleMatch ? stripHtmlTags(htmlTitleMatch[1]) : "";
-    const ogDesc = extractMetaContent(rawHtml, [
-      "og:description",
-      "description",
-      "twitter:description",
-    ]);
+    const ogDescCandidates = [
+      extractMetaContent(rawHtml, ["og:description"]),
+      extractMetaContent(rawHtml, ["description"]),
+      extractMetaContent(rawHtml, ["twitter:description"]),
+    ].filter((d) => d && (!isFb || !isFacebookBoilerplateText(d)));
+    const ogDesc = ogDescCandidates.sort((a, b) => b.length - a.length)[0] || "";
 
     const embedded = isFb ? extractFacebookEmbeddedPost(rawHtml) : { text: "", image: "" };
     const extractedParagraphs = isFb ? "" : extractArticleParagraphs(rawHtml);
@@ -839,9 +954,9 @@ async function fetchAndParseUrl(
       rawTitle: candidateTitle || candidateBody,
       rawBody: candidateBody || candidateTitle,
       imageUrl,
-      finalUrl,
+      finalUrl: metaCanonical || finalUrl,
       isLoginGate: isLoginRedirect && !hasValidText,
-      unwrappedNextUrl,
+      unwrappedNextUrl: resolvedCanonical,
     };
   } catch {
     return null;
@@ -850,11 +965,15 @@ async function fetchAndParseUrl(
   }
 }
 
-async function fetchFacebookPluginFallback(urlStr: string): Promise<ExtractedHtmlNews | null> {
+async function fetchFacebookPluginEndpoint(
+  urlStr: string,
+  endpoint: "post.php" | "video.php"
+): Promise<ExtractedHtmlNews | null> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 3600);
+  const timer = setTimeout(() => controller.abort(), 3200);
   try {
-    const pluginUrl = `https://www.facebook.com/plugins/post.php?href=${encodeURIComponent(urlStr)}&show_text=true&width=500`;
+    const cleanHref = cleanFacebookCanonicalUrl(urlStr);
+    const pluginUrl = `https://www.facebook.com/plugins/${endpoint}?href=${encodeURIComponent(cleanHref)}&show_text=true&width=500`;
     const resp = await safeFetchWithRedirectCheck(pluginUrl, {
       method: "GET",
       signal: controller.signal,
@@ -866,9 +985,9 @@ async function fetchFacebookPluginFallback(urlStr: string): Promise<ExtractedHtm
       },
     });
     if (!resp.ok) return null;
-    const html = (await resp.text()).slice(0, 800_000);
+    const html = (await resp.text()).slice(0, 1_500_000);
 
-    // Check explicit unavailable post notices in plugin body before parsing <p> tags
+    // Check explicit unavailable post notices in plugin body before parsing
     if (
       /this facebook post is no longer available|post isn['’]?t available|may have been removed/i.test(
         html
@@ -877,33 +996,47 @@ async function fetchFacebookPluginFallback(urlStr: string): Promise<ExtractedHtm
       return null;
     }
 
-    const userContentMatch = html.match(
-      /<div[^>]+class=["'][^"']*(?:userContent|_5pbx)[^"']*["'][^>]*>([\s\S]*?)<\/div>/i
-    );
-    const pScope = userContentMatch ? userContentMatch[1] : html;
-    const pMatches = pScope.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/gi);
+    // Extract balanced userContent/_5pbx/post_message container and strip hidden ellipsis / "See more" toggles
+    const userContentInner = extractPostMessageContainerHtml(html);
+    const sanitizedScope = stripFacebookHiddenEllipsis(userContentInner || html);
+
+    const pMatches = sanitizedScope.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/gi);
     const parts: string[] = [];
     for (const m of pMatches) {
-      const clean = stripHtmlTags(m[1]);
+      const clean = stripHtmlTagsPreserveBreaks(m[1]);
       if (clean && !isFacebookBoilerplateText(clean)) {
         parts.push(clean);
       }
-      if (parts.length >= 20) break;
+      if (parts.length >= 30) break;
     }
-    const text = (parts.length > 0 ? parts.join("\n\n") : userContentMatch ? stripHtmlTags(userContentMatch[1]) : "").trim();
+
+    const fullScopeText = userContentInner ? stripHtmlTagsPreserveBreaks(sanitizedScope) : "";
+    const joinedParts = parts.join("\n\n").trim();
+    const embedded = extractFacebookEmbeddedPost(html);
+
+    let text = joinedParts;
+    if (fullScopeText.length > text.length + 25 && !isFacebookBoilerplateText(fullScopeText)) {
+      text = fullScopeText;
+    }
+    if (embedded.text && (!text || embedded.text.length > text.length + 25)) {
+      text = embedded.text;
+    }
+    text = text.trim();
     if (!text || isFacebookBoilerplateText(text)) return null;
 
-    let imageUrl: string | null = null;
-    const imgMatches = html.matchAll(/<img[^>]+src=["']([^"']+)["'][^>]*>/gi);
-    for (const m of imgMatches) {
-      const cand = decodeHtmlEntities(m[1] || "");
-      if (
-        /^https?:\/\/scontent/i.test(cand) &&
-        !isPlaceholderImageUrl(cand) &&
-        !/s\d{2}x\d{2}|p\d{2}x\d{2}/i.test(cand)
-      ) {
-        imageUrl = cand;
-        break;
+    let imageUrl: string | null = embedded.image || null;
+    if (!imageUrl) {
+      const imgMatches = html.matchAll(/<img[^>]+src=["']([^"']+)["'][^>]*>/gi);
+      for (const m of imgMatches) {
+        const cand = decodeHtmlEntities(m[1] || "");
+        if (
+          /^https?:\/\/scontent/i.test(cand) &&
+          !isPlaceholderImageUrl(cand) &&
+          !/s\d{2}x\d{2}|p\d{2}x\d{2}/i.test(cand)
+        ) {
+          imageUrl = cand;
+          break;
+        }
       }
     }
 
@@ -911,7 +1044,7 @@ async function fetchFacebookPluginFallback(urlStr: string): Promise<ExtractedHtm
       rawTitle: text,
       rawBody: text,
       imageUrl,
-      finalUrl: urlStr,
+      finalUrl: cleanHref,
       isLoginGate: false,
     };
   } catch {
@@ -919,6 +1052,24 @@ async function fetchFacebookPluginFallback(urlStr: string): Promise<ExtractedHtm
   } finally {
     clearTimeout(timer);
   }
+}
+
+async function fetchFacebookPluginFallback(urlStr: string): Promise<ExtractedHtmlNews | null> {
+  const isVideoLike = /\/(?:reel|watch|videos?)\//i.test(urlStr);
+  const endpoints: Array<"post.php" | "video.php"> = isVideoLike
+    ? ["video.php", "post.php"]
+    : ["post.php", "video.php"];
+  const results = await Promise.all(
+    endpoints.map((ep) => fetchFacebookPluginEndpoint(urlStr, ep))
+  );
+  let best: ExtractedHtmlNews | null = null;
+  for (const r of results) {
+    if (!r) continue;
+    if (!best || r.rawBody.length > best.rawBody.length) {
+      best = r;
+    }
+  }
+  return best;
 }
 
 function isTruncatedSnippet(text: string): boolean {
@@ -931,7 +1082,7 @@ function isTruncatedSnippet(text: string): boolean {
 
 async function fetchFacebookMicrolinkFallback(urlStr: string): Promise<ExtractedHtmlNews | null> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 3500);
+  const timer = setTimeout(() => controller.abort(), 3200);
   try {
     const resp = await safeFetchWithRedirectCheck(
       `https://api.microlink.io/?url=${encodeURIComponent(urlStr)}`,
@@ -1152,72 +1303,127 @@ export default async function handler(req: VercelReq, res: VercelRes) {
       );
 
     if (isFb) {
-      const strategies: Array<Record<string, string>> = [
-        {
-          "User-Agent": "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)",
-          Accept: "text/html,application/xhtml+xml",
-          "Accept-Language": "bn-BD,bn;q=0.9,en;q=0.8",
-        },
-        {
-          "User-Agent":
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
-          Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-          "Accept-Language": "bn-BD,bn;q=0.9,en;q=0.8",
-          "Sec-Fetch-Dest": "document",
-          "Sec-Fetch-Mode": "navigate",
-          "Sec-Fetch-Site": "none",
-          "Upgrade-Insecure-Requests": "1",
-        },
-        {
-          "User-Agent": "TelegramBot (like TwitterBot)",
-          Accept: "text/html,application/xhtml+xml",
-          "Accept-Language": "bn-BD,bn;q=0.9,en;q=0.8",
-        },
-        {
-          "User-Agent": "WhatsApp/2.24.21.79 A",
-          Accept: "text/html,application/xhtml+xml",
-          "Accept-Language": "bn-BD,bn;q=0.9,en;q=0.8",
-        },
+      const fbCrawlerHdrs = {
+        "User-Agent": "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)",
+        Accept: "text/html,application/xhtml+xml",
+        "Accept-Language": "bn-BD,bn;q=0.9,en;q=0.8",
+      };
+      const chromeDesktopHdrs = {
+        "User-Agent":
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+        Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "bn-BD,bn;q=0.9,en;q=0.8",
+        "Sec-Fetch-Dest": "document",
+        "Sec-Fetch-Mode": "navigate",
+        "Sec-Fetch-Site": "none",
+        "Upgrade-Insecure-Requests": "1",
+      };
+      const androidMobileHdrs = {
+        "User-Agent":
+          "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36",
+        Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "bn-BD,bn;q=0.9,en;q=0.8",
+      };
+
+      const isShareOrShortLink = /\/share\/|fb\.watch/i.test(targetUrl.toString());
+
+      // Stage 1 (parallel): resolve canonical URL + OG metadata + direct Chrome/plugin if already canonical
+      const stage1Tasks: Array<Promise<ExtractedHtmlNews | null>> = [
+        fetchAndParseUrl(targetUrl.toString(), fbCrawlerHdrs, true, 2600),
       ];
-
-      let resolvedCanonicalUrl: string | null = null;
-
-      for (const hdrs of strategies) {
-        const attempt = await fetchAndParseUrl(targetUrl.toString(), hdrs, true, 3200);
-        if (attempt?.unwrappedNextUrl && !resolvedCanonicalUrl) {
-          resolvedCanonicalUrl = attempt.unwrappedNextUrl;
-        }
-        mergeExtracted(attempt);
-        if (hasFullContent()) {
-          break;
-        }
+      if (!isShareOrShortLink) {
+        const cleanDirect = cleanFacebookCanonicalUrl(targetUrl.toString());
+        stage1Tasks.push(
+          fetchAndParseUrl(cleanDirect, chromeDesktopHdrs, true, 2800),
+          fetchFacebookPluginFallback(cleanDirect)
+        );
       }
 
-      // If /share/... redirected to /login/?next=<canonical_url>, try fetching that canonical URL directly
-      if (
-        resolvedCanonicalUrl &&
-        resolvedCanonicalUrl !== targetUrl.toString() &&
-        !hasFullContent()
-      ) {
-        for (const hdrs of strategies.slice(0, 2)) {
-          const attempt = await fetchAndParseUrl(resolvedCanonicalUrl, hdrs, true, 3000);
-          mergeExtracted(attempt);
-          if (hasFullContent()) {
-            break;
+      const stage1Results = await Promise.allSettled(stage1Tasks);
+      let resolvedCanonicalUrl: string | null = null;
+      for (const r of stage1Results) {
+        if (r.status !== "fulfilled" || !r.value) continue;
+        if (!resolvedCanonicalUrl) {
+          resolvedCanonicalUrl =
+            r.value.unwrappedNextUrl ||
+            (!r.value.finalUrl.includes("/share/") && !r.value.finalUrl.includes("/login")
+              ? cleanFacebookCanonicalUrl(r.value.finalUrl)
+              : null);
+        }
+        mergeExtracted(r.value);
+      }
+
+      // Stage 2 (parallel, if content missing or truncated): query canonical URL across Chrome, mbasic, m, and embed plugins
+      if (!hasFullContent()) {
+        const canonicalClean = cleanFacebookCanonicalUrl(
+          resolvedCanonicalUrl || extracted.finalUrl || targetUrl.toString()
+        );
+        const mbasicUrl = (() => {
+          try {
+            const u = new URL(canonicalClean);
+            u.hostname = "mbasic.facebook.com";
+            return u.toString();
+          } catch {
+            return canonicalClean;
+          }
+        })();
+        const mobileUrl = (() => {
+          try {
+            const u = new URL(canonicalClean);
+            u.hostname = "m.facebook.com";
+            return u.toString();
+          } catch {
+            return canonicalClean;
+          }
+        })();
+
+        const stage2Tasks: Array<Promise<ExtractedHtmlNews | null>> = [
+          fetchAndParseUrl(canonicalClean, chromeDesktopHdrs, true, 2900),
+          fetchAndParseUrl(mbasicUrl, androidMobileHdrs, true, 2900),
+          fetchAndParseUrl(mobileUrl, androidMobileHdrs, true, 2900),
+          fetchFacebookPluginFallback(canonicalClean),
+        ];
+        const stage2Results = await Promise.allSettled(stage2Tasks);
+        for (const r of stage2Results) {
+          if (r.status === "fulfilled" && r.value) {
+            mergeExtracted(r.value);
           }
         }
       }
 
-      // Always try plugins/post.php if body is still missing or truncated with "..."
-      if (!hasFullContent()) {
-        const pluginUrl = resolvedCanonicalUrl || extracted.finalUrl || targetUrl.toString();
-        const pluginRes = await fetchFacebookPluginFallback(pluginUrl);
-        mergeExtracted(pluginRes);
-      }
-
+      // Stage 3 (parallel, only if STILL truncated/missing image): Microlink + TelegramBot + WhatsApp bots
       if (!extracted.rawTitle || !extracted.imageUrl || isTruncatedSnippet(extracted.rawBody)) {
-        const micro = await fetchFacebookMicrolinkFallback(resolvedCanonicalUrl || targetUrl.toString());
-        mergeExtracted(micro);
+        const bestTarget = cleanFacebookCanonicalUrl(
+          resolvedCanonicalUrl || extracted.finalUrl || targetUrl.toString()
+        );
+        const stage3Results = await Promise.allSettled([
+          fetchFacebookMicrolinkFallback(bestTarget),
+          fetchAndParseUrl(
+            bestTarget,
+            {
+              "User-Agent": "TelegramBot (like TwitterBot)",
+              Accept: "text/html,application/xhtml+xml",
+              "Accept-Language": "bn-BD,bn;q=0.9,en;q=0.8",
+            },
+            true,
+            2500
+          ),
+          fetchAndParseUrl(
+            bestTarget,
+            {
+              "User-Agent": "WhatsApp/2.24.21.79 A",
+              Accept: "text/html,application/xhtml+xml",
+              "Accept-Language": "bn-BD,bn;q=0.9,en;q=0.8",
+            },
+            true,
+            2500
+          ),
+        ]);
+        for (const r of stage3Results) {
+          if (r.status === "fulfilled" && r.value) {
+            mergeExtracted(r.value);
+          }
+        }
       }
     } else {
       const resNonFb = await fetchAndParseUrl(
