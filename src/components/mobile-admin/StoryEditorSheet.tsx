@@ -21,6 +21,7 @@ import {
   cleanImportedNewsContent,
   detectCategoryFromText,
   formatHashtagsString,
+  isFacebookLoginBoilerplate,
   isFacebookUrl,
   isSingleHttpUrl,
   parseHashtagTokens,
@@ -70,6 +71,23 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
   const [importFeedback, setImportFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const importedRemoteImgRef = useRef<string | null>(null);
+
+  const uploadDataUrlToStorage = async (dataUrl: string): Promise<string | null> => {
+    if (!supabase || !dataUrl.startsWith("data:image/")) return null;
+    try {
+      const resp = await fetch(dataUrl);
+      const blob = await resp.blob();
+      if (!blob || blob.size === 0) return null;
+      const ext = blob.type.includes("png") ? "png" : blob.type.includes("webp") ? "webp" : "jpg";
+      const file = new File([blob], `imported-${Date.now()}.${ext}`, {
+        type: blob.type || "image/jpeg",
+      });
+      return await uploadImageToMediaBucket(supabase, file, "articles");
+    } catch {
+      return null;
+    }
+  };
 
   useEffect(() => {
     if (!deleteArmed) return;
@@ -89,6 +107,15 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
     setImportFeedback(null);
 
     if (!isSingleHttpUrl(raw)) {
+      if (isFacebookLoginBoilerplate(raw)) {
+        setImportFeedback({
+          ok: false,
+          text: "এটি Facebook-এর লগ-ইন লেখা, খবরের পোস্ট নয়। Facebook পোস্টের মূল লেখা ও ক্যাপশন কপি করে এখানে পেস্ট করুন।",
+        });
+        onToast("সঠিক খবরের লেখা পেস্ট করুন");
+        return;
+      }
+
       const parsed = parsePastedNewsText(raw, categoryOptions);
       if (parsed.title) setTitle(parsed.title);
       if (parsed.body) setBody(parsed.body);
@@ -104,9 +131,25 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
             body: JSON.stringify({ url: parsed.firstUrl }),
           });
           if (resp.ok) {
-            const data = (await resp.json()) as { ok?: boolean; image_url?: string | null };
-            if (data.ok && data.image_url) {
-              setImageUrl(data.image_url);
+            const data = (await resp.json()) as {
+              ok?: boolean;
+              image_url?: string | null;
+              image_data_url?: string | null;
+            };
+            if (data.ok && (data.image_data_url || data.image_url)) {
+              importedRemoteImgRef.current = data.image_url || null;
+              if (data.image_data_url) {
+                setImageUrl(data.image_data_url);
+                void uploadDataUrlToStorage(data.image_data_url).then((storedUrl) => {
+                  if (storedUrl) {
+                    setImageUrl((curr) =>
+                      curr && curr.startsWith("data:image/") ? storedUrl : curr
+                    );
+                  }
+                });
+              } else if (data.image_url) {
+                setImageUrl(data.image_url);
+              }
             }
           }
         } catch {
@@ -136,13 +179,21 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
         body?: string;
         tags?: string;
         image_url?: string | null;
+        image_data_url?: string | null;
         error?: string;
       };
 
-      if (!resp.ok || !data.ok) {
-        const msg =
-          data.error ||
-          "এই লিংক থেকে অটো খবর আনা যায়নি। পোস্টের লেখাটি কপি করে এখানে পেস্ট করুন।";
+      const rawCombined = `${data.title || ""}\n${data.body || ""}`.trim();
+      const gotBoilerplate =
+        Boolean(rawCombined) &&
+        isFacebookLoginBoilerplate(data.title || "") &&
+        isFacebookLoginBoilerplate(data.body || data.title || "");
+
+      if (!resp.ok || !data.ok || gotBoilerplate) {
+        const msg = gotBoilerplate
+          ? "Facebook এই লিংকে লগ-ইন পেজ দেখিয়েছে (নিরাপত্তা সীমা)। পোস্টের মূল লেখাটি কপি করে এই বক্সে পেস্ট করুন এবং ছবিটি কপি/গ্যালারি থেকে যোগ করুন — শিরোনাম, খবর ও হ্যাশট্যাগ অটো বসে যাবে!"
+          : data.error ||
+            "এই লিংক থেকে অটো খবর আনা যায়নি। পোস্টের লেখাটি কপি করে এখানে পেস্ট করুন।";
         setImportFeedback({ ok: false, text: msg });
         onToast("লিংক থেকে তথ্য পাওয়া যায়নি");
         return;
@@ -156,7 +207,24 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
 
       if (cleaned.title) setTitle(cleaned.title);
       if (cleaned.body) setBody(cleaned.body);
-      if (data.image_url) setImageUrl(data.image_url);
+
+      const hasImportedImage = Boolean(data.image_data_url || data.image_url);
+      importedRemoteImgRef.current = data.image_url || null;
+      if (data.image_data_url) {
+        setImageUrl(data.image_data_url);
+        setUploadingPhoto(true);
+        void uploadDataUrlToStorage(data.image_data_url)
+          .then((storedUrl) => {
+            if (storedUrl) {
+              setImageUrl((curr) =>
+                curr && curr.startsWith("data:image/") ? storedUrl : curr
+              );
+            }
+          })
+          .finally(() => setUploadingPhoto(false));
+      } else if (data.image_url) {
+        setImageUrl(data.image_url);
+      }
 
       const mergedTags = formatHashtagsString([
         ...parseHashtagTokens(data.tags),
@@ -181,9 +249,15 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
 
       setImportFeedback({
         ok: true,
-        text: "লিংক থেকে অপ্রয়োজনীয় লেখা বাদ দিয়ে সুন্দরভাবে শিরোনাম, খবর, ছবি ও হ্যাশট্যাগ বসানো হয়েছে!",
+        text: hasImportedImage
+          ? "লিংক থেকে অপ্রয়োজনীয় লেখা বাদ দিয়ে সুন্দরভাবে শিরোনাম, খবর, ছবি ও হ্যাশট্যাগ বসানো হয়েছে!"
+          : "শিরোনাম, খবর ও হ্যাশট্যাগ বসানো হয়েছে! এই লিংকে সরাসরি ছবি পাওয়া যায়নি—গ্যালারি থেকে বা কপি করে (Ctrl+V) ছবি যোগ করুন।",
       });
-      onToast("লিংক থেকে খবর ও হ্যাশট্যাগ অটো বসানো হয়েছে");
+      onToast(
+        hasImportedImage
+          ? "লিংক থেকে খবর, ছবি ও হ্যাশট্যাগ বসানো হয়েছে"
+          : "খবর ও হ্যাশট্যাগ বসানো হয়েছে (ছবি যোগ করুন)"
+      );
     } catch {
       setImportFeedback({
         ok: false,
@@ -208,6 +282,7 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
         setUploadingPhoto(true);
         try {
           const uploadedUrl = await uploadImageToMediaBucket(supabase, file, "articles");
+          importedRemoteImgRef.current = null;
           setImageUrl(uploadedUrl);
           onToast("ক্লিপবোর্ড থেকে ছবি আপলোড হয়েছে");
         } catch (err) {
@@ -228,6 +303,7 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
     setUploadingPhoto(true);
     try {
       const uploadedUrl = await uploadImageToMediaBucket(supabase, file, "articles");
+      importedRemoteImgRef.current = null;
       setImageUrl(uploadedUrl);
       onToast("ছবি আপলোড সম্পন্ন হয়েছে");
     } catch (err) {
@@ -284,6 +360,15 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
 
     setSaving(true);
     try {
+      let resolvedImageUrl = imageUrl;
+      if (resolvedImageUrl && resolvedImageUrl.startsWith("data:image/")) {
+        const uploadedUrl = await uploadDataUrlToStorage(resolvedImageUrl);
+        resolvedImageUrl = uploadedUrl || importedRemoteImgRef.current || null;
+        if (uploadedUrl) {
+          setImageUrl(uploadedUrl);
+        }
+      }
+
       const nowIso = new Date().toISOString();
       let savedRecord: AdminArticle | null = null;
       let successMsg = "";
@@ -292,7 +377,7 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
         title: cleanTitle,
         body: cleanBody,
         category,
-        image_url: imageUrl,
+        image_url: resolvedImageUrl,
         status: targetStatus,
         published_at: article
           ? targetStatus === "published"
@@ -609,7 +694,12 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
 
             {imageUrl ? (
               <div className="ma-photo-preview-box">
-                <img src={imageUrl} alt="খবরের ছবি" className="ma-photo-preview-img" />
+                <img
+                  src={imageUrl}
+                  alt="খবরের ছবি"
+                  referrerPolicy="no-referrer"
+                  className="ma-photo-preview-img"
+                />
                 <div className="ma-photo-preview-actions">
                   <button
                     type="button"
@@ -622,7 +712,10 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
                   <button
                     type="button"
                     className="ma-photo-action-btn ma-photo-remove-btn"
-                    onClick={() => setImageUrl(null)}
+                    onClick={() => {
+                      importedRemoteImgRef.current = null;
+                      setImageUrl(null);
+                    }}
                     disabled={uploadingPhoto}
                   >
                     ছবি সরান

@@ -52,6 +52,41 @@ function isFacebookHostname(hostname: string): boolean {
   );
 }
 
+function isPlaceholderImageUrl(rawUrl: string): boolean {
+  const u = rawUrl.toLowerCase();
+  return (
+    u.includes("rsrc.php") ||
+    u.includes("/images/fb_icon") ||
+    u.includes("facebook.com/images/") ||
+    u.includes("fbcdn.net/images/") ||
+    u.includes("static.xx.fbcdn.net/assets") ||
+    u.includes("fb_logo") ||
+    u.endsWith(".svg")
+  );
+}
+
+function unwrapFacebookLoginNext(urlStr: string): string | null {
+  try {
+    const u = new URL(urlStr);
+    if (!isFacebookHostname(u.hostname)) return null;
+    if (!u.pathname.includes("/login")) return null;
+    const nextParam = u.searchParams.get("next");
+    if (!nextParam) return null;
+    const decoded = new URL(nextParam, "https://www.facebook.com");
+    if (
+      (decoded.protocol === "https:" || decoded.protocol === "http:") &&
+      isFacebookHostname(decoded.hostname) &&
+      !decoded.pathname.includes("/login")
+    ) {
+      decoded.hostname = "www.facebook.com";
+      return decoded.toString();
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 function normalizeTargetUrl(rawUrl: string): URL {
   let u = new URL(rawUrl.replace(/[\u200B-\u200F\uFEFF]/g, "").trim());
   const h = u.hostname.toLowerCase();
@@ -66,6 +101,12 @@ function normalizeTargetUrl(rawUrl: string): URL {
     } catch {
       // Keep original if malformed
     }
+  }
+
+  // Unwrap accidental facebook.com/login/?next=... links
+  const loginNext = unwrapFacebookLoginNext(u.toString());
+  if (loginNext) {
+    u = new URL(loginNext);
   }
 
   // Upgrade mobile/basic Facebook links to www.facebook.com to minimize login-wall redirects
@@ -123,6 +164,20 @@ function extractMetaContent(html: string, keys: string[]): string {
   return "";
 }
 
+function extractLinkImageSrc(html: string): string {
+  const patterns = [
+    /<link[^>]+rel=["']image_src["'][^>]+href=["']([^"']*)["'][^>]*>/i,
+    /<link[^>]+href=["']([^"']*)["'][^>]+rel=["']image_src["'][^>]*>/i,
+  ];
+  for (const re of patterns) {
+    const m = html.match(re);
+    if (m && m[1] && m[1].trim()) {
+      return decodeHtmlEntities(m[1].trim());
+    }
+  }
+  return "";
+}
+
 function extractJsonLdNews(html: string): { title?: string; body?: string; image?: string } {
   const matches = html.matchAll(/<script[^>]+type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi);
   for (const m of matches) {
@@ -174,16 +229,21 @@ function extractFacebookEmbeddedPost(html: string): { text: string; image: strin
   }
 
   const imgPatterns = [
-    /"preferred_thumbnail"\s*:\s*\{"image"\s*:\s*\{"uri"\s*:\s*"((?:\\.|[^"\\]){10,1200})"/i,
-    /"photo_image"\s*:\s*\{"uri"\s*:\s*"((?:\\.|[^"\\]){10,1200})"/i,
-    /"full_picture"\s*:\s*"((?:\\.|[^"\\]){10,1200})"/i,
+    /"playable_video_thumbnail_url"\s*:\s*"((?:\\.|[^"\\]){10,1500})"/i,
+    /"preferred_thumbnail"\s*:\s*\{"image"\s*:\s*\{"uri"\s*:\s*"((?:\\.|[^"\\]){10,1500})"/i,
+    /"thumbnailImage"\s*:\s*\{"uri"\s*:\s*"((?:\\.|[^"\\]){10,1500})"/i,
+    /"photo_image"\s*:\s*\{"uri"\s*:\s*"((?:\\.|[^"\\]){10,1500})"/i,
+    /"viewer_image"\s*:\s*\{"uri"\s*:\s*"((?:\\.|[^"\\]){10,1500})"/i,
+    /"full_picture"\s*:\s*"((?:\\.|[^"\\]){10,1500})"/i,
+    /"og_image_url"\s*:\s*"((?:\\.|[^"\\]){10,1500})"/i,
+    /"image"\s*:\s*\{"uri"\s*:\s*"(https?:\\\/\\\/scontent[^"]{10,1500})"/i,
   ];
   for (const re of imgPatterns) {
     const m = html.match(re);
     if (m && m[1]) {
       try {
-        const decoded = JSON.parse(`"${m[1]}"`) as string;
-        if (decoded && /^https?:\/\//i.test(decoded)) {
+        const decoded = decodeHtmlEntities(JSON.parse(`"${m[1]}"`) as string);
+        if (decoded && /^https?:\/\//i.test(decoded) && !isPlaceholderImageUrl(decoded)) {
           bestImage = decoded;
           break;
         }
@@ -216,7 +276,7 @@ function resolveUrlMaybe(candidate: string, base: string): string | null {
   if (!val) return null;
   try {
     const u = new URL(val, base);
-    if (u.protocol === "https:" || u.protocol === "http:") {
+    if ((u.protocol === "https:" || u.protocol === "http:") && !isPlaceholderImageUrl(u.toString())) {
       return u.toString();
     }
     return null;
@@ -234,13 +294,18 @@ const TRAILING_BRAND_SUFFIX_RE =
 const NOISE_ONLY_LINE_RE =
   /^(?:দৈনিক ফটিকছড়ি প্রবাহ|দৈনিক ফটিকছড়ি প্রবাহ|Dainik Fatickchari Probaho|Fatickchari Probaho|Facebook|ফেসবুক|See more\.?|See less\.?|আরও দেখুন\.?|আরও পড়ুন\.?|আরও পড়ুন\.?|বিস্তারিত দেখুন\.?|বিস্তারিত পড়ুন\.?|Follow|ফলো করুন|Like|Comment|Share|Log in|Sign up|Watch more)$/iu;
 
-const FB_LOGIN_BOILERPLATE_RE =
-  /^(?:log\s*in(?:\s+or\s+sign\s+up)?(?:\s+to\s+(?:view|facebook))?|log\s*into\s*facebook|facebook|video|reels?|error|redirecting\.{0,3}|see posts, photos and more on facebook\.?|you must log in to continue\.?|this content isn['’]?t available.*|this video isn['’]?t available.*|দেখার জন্য লগ ইন করুন.*|facebook-এ লগ ইন করুন.*|facebook-এ পোস্ট, ফটো.*|আপনার Facebook অ্যাকাউন্ট.*|আরও দেখতে লগ ইন করুন.*)$/iu;
+const FB_LOGIN_EXACT_RE =
+  /^(?:log\s*in(?:\s+or\s+sign\s+up)?(?:\s+to\s+(?:view|facebook))?|log\s*into\s*facebook|facebook|facebook\s*[-–—|]\s*log\s*in.*|video|reels?|watch|error|redirecting\.{0,3})$/iu;
+
+const FB_LOGIN_SUBSTRING_RE =
+  /(?:log\s*into\s*facebook\s+to\s+start\s+sharing|see\s+posts,\s*photos\s+and\s+more\s+on\s+facebook|log\s*in\s+or\s+sign\s+up\s+to\s+view|create\s+an\s+account\s+or\s+log\s*into\s*facebook|connect\s+with\s+friends\s+and\s+the\s+world\s+around\s+you\s+on\s+facebook|you\s+must\s+log\s*in\s+to\s+continue|this\s+(?:content|video|facebook\s+post)\s+isn['’]?t\s+available|this\s+facebook\s+post\s+is\s+no\s+longer\s+available|facebook-এ\s*লগ\s*ইন\s*করুন|ফেসবুকে\s*লগ\s*ইন\s*করুন|বন্ধু,\s*পরিবার\s*(?:এবং|ও)\s*পরিচিত\s*ব্যক্তিদের\s*সাথে\s*যোগাযোগ|যোগাযোগ\s*এবং\s*শে[য়য়]ার\s*করা\s*শুরু\s*করতে|facebook-এ\s*পোস্ট,\s*ফটো|দেখার\s*জন্য\s*লগ\s*ইন\s*করুন|আরও\s*দেখতে\s*লগ\s*ইন\s*করুন|অ্যাকাউন্ট\s*তৈরি\s*করুন\s*বা\s*facebook|আপনার\s*facebook\s*অ্যাকাউন্ট|ব্রাউজারটি\s*সমর্থিত\s*ন[য়য়]|javascript\s+is\s+not\s+available)/iu;
 
 function isFacebookBoilerplateText(text: string): boolean {
-  const t = String(text || "").replace(/\s+/g, " ").trim();
+  const t = String(text || "").normalize("NFC").replace(/\s+/g, " ").trim();
   if (!t) return true;
-  return FB_LOGIN_BOILERPLATE_RE.test(t);
+  if (FB_LOGIN_EXACT_RE.test(t)) return true;
+  if (FB_LOGIN_SUBSTRING_RE.test(t)) return true;
+  return false;
 }
 
 function extractHashtagsServer(text: string): string[] {
@@ -377,6 +442,7 @@ interface ExtractedHtmlNews {
   imageUrl: string | null;
   finalUrl: string;
   isLoginGate: boolean;
+  unwrappedNextUrl?: string | null;
 }
 
 async function fetchAndParseUrl(
@@ -399,6 +465,7 @@ async function fetchAndParseUrl(
     const isLoginRedirect =
       finalUrl.includes("facebook.com/login") ||
       finalUrl.includes("facebook.com/checkpoint");
+    const unwrappedNextUrl = isFb ? unwrapFacebookLoginNext(finalUrl) : null;
 
     if (!response.ok && response.status >= 400) {
       return null;
@@ -418,11 +485,19 @@ async function fetchAndParseUrl(
     const embedded = isFb ? extractFacebookEmbeddedPost(rawHtml) : { text: "", image: "" };
     const extractedParagraphs = isFb ? "" : extractArticleParagraphs(rawHtml);
 
-    let candidateTitle = (jsonLd.title || ogTitle || "").trim();
-    if (!candidateTitle && !isFacebookBoilerplateText(fallbackTitle)) {
-      candidateTitle = fallbackTitle.trim();
+    const pickClean = (val: string) =>
+      isFb && isFacebookBoilerplateText(val) ? "" : val.trim();
+
+    let candidateTitle = pickClean(jsonLd.title || ogTitle || "");
+    if (!candidateTitle) {
+      candidateTitle = pickClean(fallbackTitle);
     }
-    let candidateBody = (jsonLd.body || embedded.text || extractedParagraphs || ogDesc || "").trim();
+
+    let candidateBody =
+      pickClean(jsonLd.body || "") ||
+      pickClean(embedded.text || "") ||
+      pickClean(extractedParagraphs || "") ||
+      pickClean(ogDesc || "");
 
     if (isFb && isFacebookBoilerplateText(candidateTitle)) {
       candidateTitle = "";
@@ -431,19 +506,89 @@ async function fetchAndParseUrl(
       candidateBody = "";
     }
 
+    const hasValidText = Boolean(candidateTitle || candidateBody);
     const ogImage = extractMetaContent(rawHtml, [
       "og:image:secure_url",
+      "og:image:url",
       "og:image",
       "twitter:image",
+      "twitter:image:src",
     ]);
-    const imageUrl = resolveUrlMaybe(jsonLd.image || embedded.image || ogImage, finalUrl);
+    const linkImg = extractLinkImageSrc(rawHtml);
+    const imageUrl =
+      isFb && (isLoginRedirect || !hasValidText)
+        ? null
+        : resolveUrlMaybe(jsonLd.image || ogImage || embedded.image || linkImg, finalUrl);
 
     return {
       rawTitle: candidateTitle || candidateBody,
       rawBody: candidateBody || candidateTitle,
       imageUrl,
       finalUrl,
-      isLoginGate: isLoginRedirect && !candidateTitle && !candidateBody,
+      isLoginGate: isLoginRedirect && !hasValidText,
+      unwrappedNextUrl,
+    };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function fetchFacebookPluginFallback(urlStr: string): Promise<ExtractedHtmlNews | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 3500);
+  try {
+    const pluginUrl = `https://www.facebook.com/plugins/post.php?href=${encodeURIComponent(urlStr)}&show_text=true&width=500`;
+    const resp = await fetch(pluginUrl, {
+      method: "GET",
+      redirect: "follow",
+      signal: controller.signal,
+      headers: {
+        "User-Agent":
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+        Accept: "text/html,application/xhtml+xml",
+        "Accept-Language": "bn-BD,bn;q=0.9,en;q=0.8",
+      },
+    });
+    if (!resp.ok) return null;
+    const html = (await resp.text()).slice(0, 800_000);
+    if (isFacebookBoilerplateText(stripHtmlTags(html.slice(0, 4000)))) {
+      return null;
+    }
+
+    const pMatches = html.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/gi);
+    const parts: string[] = [];
+    for (const m of pMatches) {
+      const clean = stripHtmlTags(m[1]);
+      if (clean && !isFacebookBoilerplateText(clean)) {
+        parts.push(clean);
+      }
+      if (parts.length >= 12) break;
+    }
+    const text = parts.join("\n\n").trim();
+    if (!text || isFacebookBoilerplateText(text)) return null;
+
+    let imageUrl: string | null = null;
+    const imgMatches = html.matchAll(/<img[^>]+src=["']([^"']+)["'][^>]*>/gi);
+    for (const m of imgMatches) {
+      const cand = decodeHtmlEntities(m[1] || "");
+      if (
+        /^https?:\/\/scontent/i.test(cand) &&
+        !isPlaceholderImageUrl(cand) &&
+        !/s\d{2}x\d{2}|p\d{2}x\d{2}/i.test(cand)
+      ) {
+        imageUrl = cand;
+        break;
+      }
+    }
+
+    return {
+      rawTitle: text,
+      rawBody: text,
+      imageUrl,
+      finalUrl: urlStr,
+      isLoginGate: false,
     };
   } catch {
     return null;
@@ -477,6 +622,7 @@ async function fetchFacebookMicrolinkFallback(urlStr: string): Promise<Extracted
     let desc = decodeHtmlEntities(String(data.description || "").trim());
     if (isFacebookBoilerplateText(title)) title = "";
     if (isFacebookBoilerplateText(desc)) desc = "";
+
     if (!title && !desc) return null;
 
     const imageUrl = resolveUrlMaybe(String(data.image?.url || ""), data.url || urlStr);
@@ -492,6 +638,81 @@ async function fetchFacebookMicrolinkFallback(urlStr: string): Promise<Extracted
   } finally {
     clearTimeout(timer);
   }
+}
+
+async function fetchImageAsDataUrl(imageUrl: string, preferCrawlerUa: boolean): Promise<string | null> {
+  let parsed: URL;
+  try {
+    parsed = new URL(imageUrl);
+  } catch {
+    return null;
+  }
+  if (
+    (parsed.protocol !== "http:" && parsed.protocol !== "https:") ||
+    isBlockedPrivateHost(parsed.hostname) ||
+    isPlaceholderImageUrl(imageUrl)
+  ) {
+    return null;
+  }
+
+  const uaList = preferCrawlerUa
+    ? [
+        "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)",
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+      ]
+    : [
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+        "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)",
+      ];
+
+  for (const ua of uaList) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3500);
+    try {
+      const resp = await fetch(imageUrl, {
+        method: "GET",
+        redirect: "follow",
+        signal: controller.signal,
+        headers: {
+          "User-Agent": ua,
+          Accept: "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
+        },
+      });
+      if (!resp.ok) continue;
+
+      const finalHost = (() => {
+        try {
+          return new URL(resp.url || imageUrl).hostname;
+        } catch {
+          return "";
+        }
+      })();
+      if (isBlockedPrivateHost(finalHost)) return null;
+
+      const contentType = (resp.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+      if (!contentType.startsWith("image/") || contentType.includes("svg")) {
+        continue;
+      }
+
+      const contentLength = Number(resp.headers.get("content-length") || 0);
+      if (contentLength > 2_500_000) {
+        return null;
+      }
+
+      const buf = Buffer.from(await resp.arrayBuffer());
+      if (buf.byteLength === 0 || buf.byteLength > 2_500_000) {
+        continue;
+      }
+
+      return `data:${contentType};base64,${buf.toString("base64")}`;
+    } catch {
+      // Try next UA
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  return null;
 }
 
 export default async function handler(req: VercelReq, res: VercelRes) {
@@ -540,12 +761,38 @@ export default async function handler(req: VercelReq, res: VercelRes) {
   const isFb = isFacebookHostname(targetUrl.hostname);
 
   try {
-    let extracted: ExtractedHtmlNews | null = null;
+    let extracted: ExtractedHtmlNews = {
+      rawTitle: "",
+      rawBody: "",
+      imageUrl: null,
+      finalUrl: targetUrl.toString(),
+      isLoginGate: false,
+    };
+
+    const mergeExtracted = (next: ExtractedHtmlNews | null) => {
+      if (!next) return;
+      const cleanTitle = isFb && isFacebookBoilerplateText(next.rawTitle) ? "" : next.rawTitle;
+      const cleanBody = isFb && isFacebookBoilerplateText(next.rawBody) ? "" : next.rawBody;
+      if (!cleanTitle && !cleanBody) return;
+
+      if (!extracted.rawTitle && cleanTitle) extracted.rawTitle = cleanTitle;
+      if (!extracted.rawBody && cleanBody) extracted.rawBody = cleanBody;
+      else if (cleanBody && cleanBody.length > extracted.rawBody.length + 20) {
+        extracted.rawBody = cleanBody;
+      }
+      if (!extracted.imageUrl && next.imageUrl) extracted.imageUrl = next.imageUrl;
+      if (next.finalUrl && !next.finalUrl.includes("/login")) extracted.finalUrl = next.finalUrl;
+    };
 
     if (isFb) {
       const strategies: Array<Record<string, string>> = [
         {
           "User-Agent": "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)",
+          Accept: "text/html,application/xhtml+xml",
+          "Accept-Language": "bn-BD,bn;q=0.9,en;q=0.8",
+        },
+        {
+          "User-Agent": "TelegramBot (like TwitterBot)",
           Accept: "text/html,application/xhtml+xml",
           "Accept-Language": "bn-BD,bn;q=0.9,en;q=0.8",
         },
@@ -566,25 +813,46 @@ export default async function handler(req: VercelReq, res: VercelRes) {
         },
       ];
 
+      let resolvedCanonicalUrl: string | null = null;
+
       for (const hdrs of strategies) {
-        const attempt = await fetchAndParseUrl(targetUrl.toString(), hdrs, true, 3800);
-        if (attempt && (attempt.rawTitle || attempt.rawBody)) {
-          extracted = attempt;
-          break;
+        const attempt = await fetchAndParseUrl(targetUrl.toString(), hdrs, true, 3200);
+        if (attempt?.unwrappedNextUrl && !resolvedCanonicalUrl) {
+          resolvedCanonicalUrl = attempt.unwrappedNextUrl;
         }
-        if (attempt && !extracted) {
-          extracted = attempt;
+        mergeExtracted(attempt);
+        if ((extracted.rawTitle || extracted.rawBody) && extracted.imageUrl) {
+          break;
         }
       }
 
-      if (!extracted || (!extracted.rawTitle && !extracted.rawBody)) {
-        const micro = await fetchFacebookMicrolinkFallback(targetUrl.toString());
-        if (micro && (micro.rawTitle || micro.rawBody)) {
-          extracted = micro;
+      // If /share/... redirected to /login/?next=<canonical_url>, try fetching that canonical URL directly
+      if (
+        resolvedCanonicalUrl &&
+        resolvedCanonicalUrl !== targetUrl.toString() &&
+        (!(extracted.rawTitle || extracted.rawBody) || !extracted.imageUrl)
+      ) {
+        for (const hdrs of strategies.slice(0, 2)) {
+          const attempt = await fetchAndParseUrl(resolvedCanonicalUrl, hdrs, true, 3000);
+          mergeExtracted(attempt);
+          if ((extracted.rawTitle || extracted.rawBody) && extracted.imageUrl) {
+            break;
+          }
         }
       }
+
+      if (!(extracted.rawTitle || extracted.rawBody) || !extracted.imageUrl) {
+        const pluginUrl = resolvedCanonicalUrl || targetUrl.toString();
+        const pluginRes = await fetchFacebookPluginFallback(pluginUrl);
+        mergeExtracted(pluginRes);
+      }
+
+      if (!extracted.rawTitle || !extracted.imageUrl) {
+        const micro = await fetchFacebookMicrolinkFallback(resolvedCanonicalUrl || targetUrl.toString());
+        mergeExtracted(micro);
+      }
     } else {
-      extracted = await fetchAndParseUrl(
+      const resNonFb = await fetchAndParseUrl(
         targetUrl.toString(),
         {
           "User-Agent": "Mozilla/5.0 (compatible; ProbahoNewsImporter/1.0)",
@@ -592,16 +860,22 @@ export default async function handler(req: VercelReq, res: VercelRes) {
           "Accept-Language": "bn-BD,bn;q=0.9,en;q=0.8",
         },
         false,
-        5500
+        5000
       );
+      mergeExtracted(resNonFb);
     }
 
-    if (!extracted || (!extracted.rawTitle && !extracted.rawBody)) {
+    if (
+      (!extracted.rawTitle && !extracted.rawBody) ||
+      (isFb &&
+        isFacebookBoilerplateText(extracted.rawTitle) &&
+        isFacebookBoilerplateText(extracted.rawBody))
+    ) {
       res.status(200).json({
         ok: false,
         blockedByFacebook: isFb,
         error: isFb
-          ? "এই Facebook পোস্টটি পাবলিক নয় বা লগ-ইন ছাড়া দেখা যাচ্ছে না। পোস্টের লেখাটি কপি করে এই বক্সেই পেস্ট করুন — সাথে সাথেই শিরোনাম, খবর ও হ্যাশট্যাগ বসে যাবে!"
+          ? "Facebook এই লিংকে লগ-ইন পেজ দেখিয়েছে (নিরাপত্তা সীমা)। পোস্টের মূল লেখাটি কপি করে এই বক্সে পেস্ট করুন এবং ছবিটি কপি/গ্যালারি থেকে যোগ করুন — শিরোনাম, খবর ও হ্যাশট্যাগ অটো বসে যাবে!"
           : "এই লিংক থেকে খবরের লেখা পাওয়া যায়নি। অনুগ্রহ করে লেখাটি কপি করে পেস্ট করুন।",
       });
       return;
@@ -620,6 +894,10 @@ export default async function handler(req: VercelReq, res: VercelRes) {
       return;
     }
 
+    const imageDataUrl = extracted.imageUrl
+      ? await fetchImageAsDataUrl(extracted.imageUrl, isFb)
+      : null;
+
     res.setHeader("Cache-Control", "no-store");
     res.status(200).json({
       ok: true,
@@ -627,6 +905,7 @@ export default async function handler(req: VercelReq, res: VercelRes) {
       body: cleaned.body,
       tags: cleaned.tags,
       image_url: extracted.imageUrl,
+      image_data_url: imageDataUrl,
       source_url: extracted.finalUrl,
     });
   } catch {

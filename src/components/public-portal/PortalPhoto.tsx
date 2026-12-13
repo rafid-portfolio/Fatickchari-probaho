@@ -39,6 +39,7 @@ export const PortalPhoto: React.FC<PortalPhotoProps> = ({
       loading={eager ? "eager" : "lazy"}
       decoding="async"
       draggable={false}
+      referrerPolicy="no-referrer"
       className="fp-photo-img"
       onError={() => setFailed(true)}
     />
