@@ -62,7 +62,9 @@ export function detectCategoryFromText(text: string, allowedCategories: string[]
 }
 
 export function isSingleHttpUrl(raw: string): boolean {
-  const trimmed = raw.trim();
+  const trimmed = String(raw || "")
+    .replace(/[\u200B-\u200F\uFEFF]/g, "")
+    .trim();
   if (!trimmed || /\s/.test(trimmed)) return false;
   return /^https?:\/\/[^\s]+$/i.test(trimmed);
 }

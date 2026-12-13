@@ -2207,13 +2207,15 @@ export const supabase: SupabaseClient | null = isSupabaseConfigured
 
   const importApiContent = readProjectFile("api/import-news.ts");
   if (importApiContent) {
+    const nextImportCore = importApiContent
+      .replace("export default async function handler(", "async function handleImportNews(")
+      .trim();
+
     zip.file(
       `${rootFolder}/src/app/api/import-news/route.ts`,
       `import { NextRequest, NextResponse } from "next/server";
 
-${importApiContent
-  .replace(/export default async function handler\([\s\S]*$/m, "")
-  .trim()}
+${nextImportCore}
 
 export async function POST(req: NextRequest) {
   let payload: Record<string, unknown> = {};
@@ -2227,7 +2229,7 @@ export async function POST(req: NextRequest) {
   let responseBody: unknown = { ok: false, error: "Import error" };
   const headers: Record<string, string> = {};
 
-  const fakeRes = {
+  const fakeRes: VercelRes = {
     status(code: number) {
       statusCode = code;
       return fakeRes;
@@ -2240,125 +2242,7 @@ export async function POST(req: NextRequest) {
     },
   };
 
-  await (async function runHandler(bodyObj: Record<string, unknown>) {
-    const rawUrl = String(bodyObj.url || "").trim();
-    if (!rawUrl) {
-      fakeRes.status(400).json({ ok: false, error: "একটি বৈধ লিংক দিন।" });
-      return;
-    }
-
-    let targetUrl: URL;
-    try {
-      targetUrl = new URL(rawUrl);
-    } catch {
-      fakeRes.status(400).json({ ok: false, error: "লিংকটি সঠিক নয়।" });
-      return;
-    }
-
-    if (targetUrl.protocol !== "http:" && targetUrl.protocol !== "https:") {
-      fakeRes.status(400).json({ ok: false, error: "শুধুমাত্র http/https লিংক গ্রহণযোগ্য।" });
-      return;
-    }
-
-    if (isBlockedPrivateHost(targetUrl.hostname)) {
-      fakeRes.status(400).json({ ok: false, error: "এই লিংকটি অনুমোদিত নয়।" });
-      return;
-    }
-
-    const isFb = isFacebookHostname(targetUrl.hostname);
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5500);
-
-    try {
-      const response = await fetch(targetUrl.toString(), {
-        method: "GET",
-        redirect: "follow",
-        signal: controller.signal,
-        headers: {
-          "User-Agent": isFb
-            ? "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)"
-            : "Mozilla/5.0 (compatible; ProbahoNewsImporter/1.0)",
-          Accept: "text/html,application/xhtml+xml",
-          "Accept-Language": "bn-BD,bn;q=0.9,en;q=0.8",
-        },
-      });
-
-      const finalUrl = response.url || targetUrl.toString();
-      const isLoginRedirect =
-        finalUrl.includes("facebook.com/login") ||
-        finalUrl.includes("facebook.com/checkpoint");
-      const rawHtml = (await response.text()).slice(0, 1_500_000);
-
-      if (
-        isFb &&
-        (isLoginRedirect ||
-          !response.ok ||
-          /<title>\\s*(?:Log in|Log into Facebook|Facebook)\\s*<\\/title>/i.test(rawHtml))
-      ) {
-        fakeRes.status(200).json({
-          ok: false,
-          blockedByFacebook: true,
-          error:
-            "Facebook নিরাপত্তা কারণে সরাসরি লিংক থেকে পোস্ট পড়তে দেয়নি। অনুগ্রহ করে Facebook থেকে পোস্টের লেখা কপি করে এই বক্সেই পেস্ট করুন — সাথে সাথেই শিরোনাম ও খবর বসে যাবে!",
-        });
-        return;
-      }
-
-      const jsonLd = extractJsonLdNews(rawHtml);
-      const ogTitle = extractMetaContent(rawHtml, ["og:title", "twitter:title"]);
-      const htmlTitleMatch = rawHtml.match(/<title[^>]*>([\\s\\S]*?)<\\/title>/i);
-      const fallbackTitle = htmlTitleMatch ? stripHtmlTags(htmlTitleMatch[1]) : "";
-      const rawTitle = (jsonLd.title || ogTitle || fallbackTitle).trim();
-
-      const ogDesc = extractMetaContent(rawHtml, [
-        "og:description",
-        "description",
-        "twitter:description",
-      ]);
-      const extractedParagraphs = isFb ? "" : extractArticleParagraphs(rawHtml);
-      const rawBody = (jsonLd.body || extractedParagraphs || ogDesc || "").trim();
-      const cleaned = cleanImportedServerPayload(rawTitle, rawBody);
-
-      const ogImage = extractMetaContent(rawHtml, [
-        "og:image:secure_url",
-        "og:image",
-        "twitter:image",
-      ]);
-      const imageUrl = resolveUrlMaybe(jsonLd.image || ogImage, finalUrl);
-
-      if (!cleaned.title && !cleaned.body) {
-        fakeRes.status(200).json({
-          ok: false,
-          blockedByFacebook: isFb,
-          error: isFb
-            ? "Facebook পোস্টের লেখা পাওয়া যায়নি। পোস্টের লেখাটি কপি করে এখানে পেস্ট করুন।"
-            : "এই লিংক থেকে খবরের লেখা পাওয়া যায়নি। অনুগ্রহ করে লেখাটি কপি করে পেস্ট করুন।",
-        });
-        return;
-      }
-
-      fakeRes.setHeader("Cache-Control", "no-store");
-      fakeRes.status(200).json({
-        ok: true,
-        title: cleaned.title,
-        body: cleaned.body,
-        tags: cleaned.tags,
-        image_url: imageUrl,
-        source_url: finalUrl,
-      });
-    } catch {
-      fakeRes.status(200).json({
-        ok: false,
-        blockedByFacebook: isFb,
-        error: isFb
-          ? "Facebook লিংক থেকে সরাসরি তথ্য আনা যায়নি। পোস্টের লেখাটি কপি করে এই বক্সেই পেস্ট করুন।"
-          : "লিংকটি লোড করা যায়নি। লেখাটি কপি করে এখানে পেস্ট করতে পারেন।",
-      });
-    } finally {
-      clearTimeout(timer);
-    }
-  })(payload);
-
+  await handleImportNews({ method: "POST", body: payload }, fakeRes);
   return NextResponse.json(responseBody, { status: statusCode, headers });
 }
 `

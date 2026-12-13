@@ -78,7 +78,9 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
   }, [deleteArmed]);
 
   const handleSmartImport = async (overrideInput?: string) => {
-    const raw = (overrideInput ?? smartInput).trim();
+    const raw = (overrideInput ?? smartInput)
+      .replace(/[\u200B-\u200F\uFEFF]/g, "")
+      .trim();
     if (!raw) {
       onToast("লিংক বা Facebook পোস্টের লেখা পেস্ট করুন");
       return;
