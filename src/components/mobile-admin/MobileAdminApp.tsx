@@ -65,7 +65,17 @@ export const MobileAdminApp: React.FC = () => {
   const [authReady, setAuthReady] = useState<boolean>(!isSupabaseConfigured);
   const [securityGate, setSecurityGate] = useState<SecurityGateState>("checking");
   const [adminLockedInDb, setAdminLockedInDb] = useState<boolean>(false);
-  const [activeTab, setActiveTab] = useState<AdminTab>("home");
+  const [activeTab, setActiveTab] = useState<AdminTab>(() => {
+    try {
+      const saved = window.localStorage.getItem("fp_admin_active_tab_v1");
+      if (saved === "home" || saved === "news" || saved === "analytics" || saved === "ads" || saved === "settings") {
+        return saved;
+      }
+    } catch {
+      // Ignore storage error
+    }
+    return "home";
+  });
 
   const [articles, setArticles] = useState<AdminArticle[]>([]);
   const [dailyStats, setDailyStats] = useState<AdminDailyStat[]>([]);
@@ -78,11 +88,53 @@ export const MobileAdminApp: React.FC = () => {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
-  const [editorOpen, setEditorOpen] = useState(false);
+  const [editorOpen, setEditorOpen] = useState<boolean>(() => {
+    try {
+      const raw = window.localStorage.getItem("fp_admin_editor_open_v1");
+      if (raw) {
+        const parsed = JSON.parse(raw) as { open?: boolean; articleId?: string | null };
+        return Boolean(parsed?.open && !parsed?.articleId);
+      }
+    } catch {
+      // Ignore storage error
+    }
+    return false;
+  });
   const [editingArticle, setEditingArticle] = useState<AdminArticle | null>(null);
 
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const securityGateRef = useRef<SecurityGateState>("checking");
+  const verifiedUserIdRef = useRef<string | null>(null);
+  const loadedUserIdRef = useRef<string | null>(null);
+  const restoredEditCheckedRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    securityGateRef.current = securityGate;
+  }, [securityGate]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem("fp_admin_active_tab_v1", activeTab);
+    } catch {
+      // Ignore storage error
+    }
+  }, [activeTab]);
+
+  useEffect(() => {
+    try {
+      if (editorOpen) {
+        window.localStorage.setItem(
+          "fp_admin_editor_open_v1",
+          JSON.stringify({ open: true, articleId: editingArticle?.id || null })
+        );
+      } else {
+        window.localStorage.removeItem("fp_admin_editor_open_v1");
+      }
+    } catch {
+      // Ignore storage error
+    }
+  }, [editorOpen, editingArticle]);
 
   const showToast = useCallback((message: string) => {
     setToastMsg(message);
@@ -106,18 +158,31 @@ export const MobileAdminApp: React.FC = () => {
   const { canInstall, promptInstall } = usePWAInstall(showToast);
 
   const verifySessionSecurity = useCallback(
-    async (activeSession: Session | null) => {
+    async (activeSession: Session | null, options?: { silent?: boolean }) => {
       if (!supabase || !activeSession) {
+        verifiedUserIdRef.current = null;
+        securityGateRef.current = "checking";
         setSecurityGate("checking");
         return;
       }
-      setSecurityGate("checking");
+      const userId = activeSession.user?.id || "";
+      const alreadyVerifiedSameUser =
+        Boolean(userId) &&
+        verifiedUserIdRef.current === userId &&
+        securityGateRef.current === "verified";
+
+      if (!options?.silent && !alreadyVerifiedSameUser) {
+        securityGateRef.current = "checking";
+        setSecurityGate("checking");
+      }
       try {
         const allowCheck = await verifyAdminAllowlistAccess(
           supabase,
           activeSession.user?.email
         );
         if (!allowCheck.allowed) {
+          verifiedUserIdRef.current = null;
+          loadedUserIdRef.current = null;
           await supabase.auth.signOut();
           setSession(null);
           showToast(allowCheck.error || "অননুমোদিত অ্যাকাউন্ট লগআউট করা হয়েছে");
@@ -133,12 +198,18 @@ export const MobileAdminApp: React.FC = () => {
           (f) => f.status === "verified"
         );
         if (hasVerifiedTotp && aalRes.data?.currentLevel !== "aal2") {
+          verifiedUserIdRef.current = null;
+          securityGateRef.current = "mfa_required";
           setSecurityGate("mfa_required");
           return;
         }
 
+        verifiedUserIdRef.current = userId || null;
+        securityGateRef.current = "verified";
         setSecurityGate("verified");
       } catch {
+        verifiedUserIdRef.current = userId || null;
+        securityGateRef.current = "verified";
         setSecurityGate("verified");
       }
     },
@@ -168,14 +239,30 @@ export const MobileAdminApp: React.FC = () => {
         setAuthReady(true);
       });
 
-    const { data: authListener } = supabase.auth.onAuthStateChange((_event, nextSession) => {
-      setSession(nextSession ?? null);
-      if (nextSession) {
-        void verifySessionSecurity(nextSession);
-      } else {
+    const { data: authListener } = supabase.auth.onAuthStateChange((event, nextSession) => {
+      if (!nextSession) {
+        verifiedUserIdRef.current = null;
+        loadedUserIdRef.current = null;
+        securityGateRef.current = "checking";
+        setSession(null);
         setSecurityGate("checking");
         setAdminLockedInDb(false);
+        return;
       }
+
+      const nextUserId = nextSession.user?.id || "";
+      const isSameVerifiedUser =
+        Boolean(nextUserId) &&
+        verifiedUserIdRef.current === nextUserId &&
+        securityGateRef.current === "verified";
+
+      if (event === "TOKEN_REFRESHED" || isSameVerifiedUser) {
+        // Keep current UI & editor intact when Supabase silently refreshes tokens on tab focus
+        return;
+      }
+
+      setSession(nextSession);
+      void verifySessionSecurity(nextSession);
     });
 
     return () => {
@@ -184,8 +271,10 @@ export const MobileAdminApp: React.FC = () => {
     };
   }, [verifySessionSecurity]);
 
+  const sessionUserId = session?.user?.id || null;
+
   const loadAllData = useCallback(async () => {
-    if (!supabase || !session || securityGate !== "verified") return;
+    if (!supabase || !sessionUserId || securityGate !== "verified") return;
     setLoadingData(true);
     try {
       const [articlesRes, adsRes, settingsRes, dailyRes] = await Promise.all([
@@ -235,18 +324,38 @@ export const MobileAdminApp: React.FC = () => {
       setDailyStats(loadedDaily);
       setAds((adsRes.data as AdminAd[]) || []);
       setSettings(loadedSettings);
+
+      if (!restoredEditCheckedRef.current) {
+        restoredEditCheckedRef.current = true;
+        try {
+          const rawOpen = window.localStorage.getItem("fp_admin_editor_open_v1");
+          if (rawOpen) {
+            const parsed = JSON.parse(rawOpen) as { open?: boolean; articleId?: string | null };
+            if (parsed?.open && parsed?.articleId) {
+              const found = loadedArticles.find((a) => String(a.id) === String(parsed.articleId));
+              if (found) {
+                setEditingArticle(found);
+                setEditorOpen(true);
+              }
+            }
+          }
+        } catch {
+          // Ignore storage error
+        }
+      }
     } catch (err) {
       showToast(err instanceof Error ? err.message : "তথ্য লোড করা যায়নি");
     } finally {
       setLoadingData(false);
     }
-  }, [session, securityGate, showToast]);
+  }, [sessionUserId, securityGate, showToast]);
 
   useEffect(() => {
-    if (session && securityGate === "verified") {
+    if (sessionUserId && securityGate === "verified" && loadedUserIdRef.current !== sessionUserId) {
+      loadedUserIdRef.current = sessionUserId;
       loadAllData();
     }
-  }, [session, securityGate, loadAllData]);
+  }, [sessionUserId, securityGate, loadAllData]);
 
   // Auto-logout after 30 minutes of inactivity to protect left-open devices
   useEffect(() => {
@@ -303,7 +412,7 @@ export const MobileAdminApp: React.FC = () => {
 
   const handleQuickCopyLink = async (story: AdminArticle) => {
     const permalink = buildArticlePermalink(story, settings?.site_url);
-    const ok = await copyTextToClipboard(permalink);
+    const ok = await copyTextToClipboard(encodeURI(permalink));
     if (ok) {
       setCopiedId(story.id);
       showToast("সংবাদের লিংক কপি হয়েছে");

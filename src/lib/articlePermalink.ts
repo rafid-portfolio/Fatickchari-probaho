@@ -289,11 +289,99 @@ export function transliterateBanglaToSlug(raw: string, maxLength = 54): string {
   return slug;
 }
 
+export function buildBanglaSeoSlug(
+  text?: string | null,
+  maxWords = 10,
+  maxChars = 84
+): string {
+  const clean = String(text || "")
+    .normalize("NFC")
+    .replace(/['’"“”‘`.,!?।॥:;|/\\()[\]{}<>*@#$%^&+=~_–—]+/g, " ")
+    .replace(/[^\u0980-\u09FFa-zA-Z0-9\s-]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  if (!clean) return "";
+
+  const words = clean
+    .split(/[\s-]+/)
+    .map((w) => w.trim())
+    .filter((w) => w.length > 0 && !/^-+$/.test(w));
+
+  if (words.length === 0) return "";
+
+  let slug = "";
+  let wordCount = 0;
+  for (const w of words) {
+    if (wordCount >= maxWords) break;
+    if (!slug) {
+      slug = w.length > maxChars ? w.slice(0, maxChars) : w;
+      wordCount = 1;
+      continue;
+    }
+    if (slug.length + 1 + w.length > maxChars) {
+      break;
+    }
+    slug += `-${w}`;
+    wordCount += 1;
+  }
+
+  return slug.replace(/^-+|-+$/g, "");
+}
+
+const CATEGORY_BANGLA_CANONICAL: Record<string, string> = {
+  "ফটিকছড়ি": "ফটিকছড়ি",
+  "ফটিকছড়ি": "ফটিকছড়ি",
+  "চট্টগ্রাম": "চট্টগ্রাম",
+  "জাতীয়": "জাতীয়",
+  "জাতীয়": "জাতীয়",
+  "রাজনীতি": "রাজনীতি",
+  "শিক্ষা": "শিক্ষা",
+  "খেলা": "খেলা",
+  "খেলাধুলা": "খেলা",
+  "অর্থনীতি": "অর্থনীতি",
+  "বাণিজ্য": "অর্থনীতি",
+  "আন্তর্জাতিক": "আন্তর্জাতিক",
+  "বিশ্ব": "আন্তর্জাতিক",
+  "মতামত": "মতামত",
+  "বিজ্ঞান": "বিজ্ঞান",
+  "প্রযুক্তি": "প্রযুক্তি",
+  "তথ্যপ্রযুক্তি": "প্রযুক্তি",
+  "স্বাস্থ্য": "স্বাস্থ্য",
+  "বিনোদন": "বিনোদন",
+  "অপরাধ": "অপরাধ",
+  "ধর্ম": "ধর্ম",
+  "লাইফস্টাইল": "লাইফস্টাইল",
+  "সংবাদ": "সংবাদ",
+  "সর্বশেষ": "সর্বশেষ",
+  fatickchari: "ফটিকছড়ি",
+  chattogram: "চট্টগ্রাম",
+  national: "জাতীয়",
+  politics: "রাজনীতি",
+  education: "শিক্ষা",
+  sports: "খেলা",
+  economy: "অর্থনীতি",
+  business: "অর্থনীতি",
+  international: "আন্তর্জাতিক",
+  world: "আন্তর্জাতিক",
+  opinion: "মতামত",
+  news: "সংবাদ",
+};
+
 export function getCategorySlug(category?: string | null): string {
   const clean = String(category || "")
     .normalize("NFC")
     .trim();
   if (!clean) return "";
+  const lower = clean.toLowerCase();
+  if (CATEGORY_BANGLA_CANONICAL[clean]) {
+    return CATEGORY_BANGLA_CANONICAL[clean];
+  }
+  if (CATEGORY_BANGLA_CANONICAL[lower]) {
+    return CATEGORY_BANGLA_CANONICAL[lower];
+  }
+  const bnSlug = buildBanglaSeoSlug(clean, 3, 28);
+  if (bnSlug) return bnSlug;
   if (CATEGORY_SLUG_MAP[clean]) {
     return CATEGORY_SLUG_MAP[clean];
   }
@@ -358,7 +446,7 @@ export function extractArticleIdFromInput(raw?: string | number | null): string 
     if (decodedUuid) return decodedUuid;
   }
 
-  // 3. Premium slug + Base62 UUID token (/news/<cat>/<headline-slug>-<22charToken> or /news/<slug>-<22charToken>)
+  // 3. Premium slug + Base62 UUID token (/news/<cat>/<bangla-slug>-<22charToken> or legacy Banglish slug)
   const trailingB62Match = lastSeg.match(/-([0-9A-Za-z]{22})$/);
   if (trailingB62Match?.[1]) {
     const decodedUuid = decodeBase62ToUuid(trailingB62Match[1]);
@@ -371,7 +459,7 @@ export function extractArticleIdFromInput(raw?: string | number | null): string 
     return expressArtMatch[1];
   }
 
-  // 5. Numeric DB ID (e.g. /news/42 or /news/fatickchari/headline-slug-42)
+  // 5. Numeric DB ID (e.g. /news/42 or /news/ফটিকছড়ি/বাংলা-শিরোনাম-42)
   if (/^\d{1,20}$/.test(lastSeg)) {
     return lastSeg;
   }
@@ -418,7 +506,8 @@ export function buildArticlePermalinkPath(
     ? encodeUuidToBase62(cleanId) || cleanId
     : cleanId;
 
-  const titleSlug = transliterateBanglaToSlug(title, 54);
+  const titleSlug =
+    buildBanglaSeoSlug(title, 10, 84) || transliterateBanglaToSlug(title, 64);
   const catSlug = getCategorySlug(category);
 
   if (titleSlug && catSlug) {

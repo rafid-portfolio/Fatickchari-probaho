@@ -53,7 +53,7 @@
         {
           "type": "header",
           "key": "user-agent",
-          "value": ".*(facebookexternalhit|Facebot|WhatsApp|Twitterbot|TelegramBot|LinkedInBot|Slackbot|Discordbot|Googlebot|bingbot|Applebot).*"
+          "value": ".*(facebookexternalhit|Facebot|WhatsApp|Twitterbot|TelegramBot|LinkedInBot|Slackbot|Discordbot|Googlebot|Google-InspectionTool|AdsBot-Google|bingbot|Applebot|DuckDuckBot|YandexBot).*"
         }
       ],
       "destination": "/api/news-meta?path=$1"
@@ -64,7 +64,7 @@
         {
           "type": "header",
           "key": "user-agent",
-          "value": ".*(facebookexternalhit|Facebot|WhatsApp|Twitterbot|TelegramBot|LinkedInBot|Slackbot|Discordbot|Googlebot|bingbot|Applebot).*"
+          "value": ".*(facebookexternalhit|Facebot|WhatsApp|Twitterbot|TelegramBot|LinkedInBot|Slackbot|Discordbot|Googlebot|Google-InspectionTool|AdsBot-Google|bingbot|Applebot|DuckDuckBot|YandexBot).*"
         }
       ],
       "destination": "/api/news-meta?path=$1"

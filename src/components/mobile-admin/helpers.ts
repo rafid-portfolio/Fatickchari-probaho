@@ -194,24 +194,48 @@ export async function uploadImageToMediaBucket(
 
 export const DEFAULT_PUBLIC_SITE_URL = "https://probaho-news.vercel.app";
 
+function isNonPublicAdminOrLocalHost(hostname: string): boolean {
+  const lower = hostname.toLowerCase();
+  return (
+    lower === "localhost" ||
+    lower === "127.0.0.1" ||
+    lower === "0.0.0.0" ||
+    lower.endsWith(".local") ||
+    lower.includes("aistudio") ||
+    lower.includes("googleusercontent") ||
+    lower.includes("webcontainer") ||
+    lower.endsWith(".run.app") ||
+    lower.includes("admin")
+  );
+}
+
 export function normalizeSiteBaseUrl(siteUrl?: string | null): string {
-  const raw = String(siteUrl || "").trim();
-  if (raw) {
+  const candidates: Array<string | undefined | null> = [siteUrl];
+  try {
+    if (typeof import.meta !== "undefined") {
+      const meta = import.meta as unknown as { env?: Record<string, string | undefined> };
+      candidates.push(meta.env?.VITE_SITE_URL);
+    }
+  } catch {
+    // Ignore
+  }
+  if (typeof window !== "undefined" && window.location?.origin) {
+    candidates.push(window.location.origin);
+  }
+
+  for (const rawItem of candidates) {
+    const raw = String(rawItem || "").trim();
+    if (!raw) continue;
     const candidate = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
     try {
       const parsed = new URL(candidate);
       if (parsed.protocol === "http:" || parsed.protocol === "https:") {
-        if (
-          parsed.hostname === "localhost" ||
-          parsed.hostname === "127.0.0.1" ||
-          parsed.hostname.endsWith(".run.app")
-        ) {
-          return DEFAULT_PUBLIC_SITE_URL;
+        if (!isNonPublicAdminOrLocalHost(parsed.hostname)) {
+          return `${parsed.origin}${parsed.pathname}`.replace(/\/+$/, "");
         }
-        return `${parsed.origin}${parsed.pathname}`.replace(/\/+$/, "");
       }
     } catch {
-      // Fallback to production URL
+      // Try next candidate
     }
   }
   return DEFAULT_PUBLIC_SITE_URL;
@@ -505,7 +529,7 @@ export async function shareArticleWithOneClick(
   article: { id: string | number; title: string; category?: string | null },
   siteUrl?: string | null
 ): Promise<"shared" | "copied" | "failed"> {
-  const url = buildArticlePermalink(article, siteUrl);
+  const url = encodeURI(buildArticlePermalink(article, siteUrl));
   if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
     try {
       await navigator.share({

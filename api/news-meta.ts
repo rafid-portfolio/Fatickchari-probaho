@@ -40,11 +40,23 @@ function normalizeOrigin(raw?: string | null): string | null {
   }
 }
 
+function getRequestOrigin(req: VercelReq): string | null {
+  const rawHost = req.headers?.["x-forwarded-host"] || req.headers?.host;
+  const host = (Array.isArray(rawHost) ? rawHost[0] : rawHost || "").split(",")[0].trim();
+  if (!host || /^(localhost|127\.0\.0\.1|0\.0\.0\.0)(:\d+)?$/i.test(host) || host.endsWith(".run.app")) {
+    return null;
+  }
+  const rawProto = req.headers?.["x-forwarded-proto"];
+  const proto = (Array.isArray(rawProto) ? rawProto[0] : rawProto || "https").split(",")[0].trim() || "https";
+  return normalizeOrigin(`${proto}://${host}`);
+}
+
 export default async function handler(req: VercelReq, res: VercelRes) {
   const sbUrl = (getEnv("VITE_SUPABASE_URL") || getEnv("NEXT_PUBLIC_SUPABASE_URL")).replace(/\/+$/, "");
   const sbKey = getEnv("VITE_SUPABASE_ANON_KEY") || getEnv("NEXT_PUBLIC_SUPABASE_ANON_KEY");
   let siteOrigin =
     normalizeOrigin(getEnv("VITE_SITE_URL") || getEnv("NEXT_PUBLIC_SITE_URL")) ||
+    getRequestOrigin(req) ||
     DEFAULT_SITE_URL;
 
   const queryPath = req.query?.path;
@@ -128,11 +140,13 @@ export default async function handler(req: VercelReq, res: VercelRes) {
       return;
     }
 
-    const canonicalUrl = `${siteOrigin}${buildArticlePermalinkPath({
-      id: String(article.id ?? articleId),
-      title: article.title,
-      category: article.category,
-    })}`;
+    const canonicalUrl = encodeURI(
+      `${siteOrigin}${buildArticlePermalinkPath({
+        id: String(article.id ?? articleId),
+        title: article.title,
+        category: article.category,
+      })}`
+    );
 
     const rawBody = String(article.body || "");
     const cleanDesc = rawBody.replace(/\s+/g, " ").trim().slice(0, 155);
@@ -152,8 +166,10 @@ export default async function handler(req: VercelReq, res: VercelRes) {
       new Set([
         ...parsedTags,
         article.category || "সংবাদ",
-        "ফটিকছড়ি",
-        "চট্টগ্রাম",
+        `${article.category || "সংবাদ"} সংবাদ`,
+        "ফটিকছড়ি সংবাদ",
+        "ফটিকছড়ি খবর",
+        "চট্টগ্রাম সংবাদ",
         "বাংলা সংবাদ",
         "দৈনিক ফটিকছড়ি প্রবাহ",
       ])
@@ -164,23 +180,42 @@ export default async function handler(req: VercelReq, res: VercelRes) {
 
     const jsonLd = JSON.stringify({
       "@context": "https://schema.org",
-      "@type": "NewsArticle",
-      mainEntityOfPage: { "@type": "WebPage", "@id": canonicalUrl },
-      headline: article.title,
-      description: cleanDesc,
-      keywords: seoKeywords.join(", "),
-      image: [absImg],
-      datePublished: pubDate,
-      dateModified: modDate,
-      articleSection: article.category || "সংবাদ",
-      inLanguage: "bn",
-      author: { "@type": "Person", name: "নিজস্ব প্রতিবেদক" },
-      publisher: {
-        "@type": "NewsMediaOrganization",
-        name: "দৈনিক ফটিকছড়ি প্রবাহ",
-        url: siteOrigin,
-        logo: { "@type": "ImageObject", url: `${siteOrigin}/logo.png` },
-      },
+      "@graph": [
+        {
+          "@type": "NewsArticle",
+          mainEntityOfPage: { "@type": "WebPage", "@id": canonicalUrl },
+          headline: article.title,
+          alternativeHeadline: `${article.title} — ${article.category || "সংবাদ"}`,
+          description: cleanDesc,
+          keywords: seoKeywords.join(", "),
+          image: [absImg],
+          datePublished: pubDate,
+          dateModified: modDate,
+          articleSection: article.category || "সংবাদ",
+          inLanguage: "bn-BD",
+          isAccessibleForFree: true,
+          author: { "@type": "Person", name: "নিজস্ব প্রতিবেদক" },
+          publisher: {
+            "@type": "NewsMediaOrganization",
+            name: "দৈনিক ফটিকছড়ি প্রবাহ",
+            url: siteOrigin,
+            logo: { "@type": "ImageObject", url: `${siteOrigin}/logo.png` },
+          },
+        },
+        {
+          "@type": "BreadcrumbList",
+          itemListElement: [
+            { "@type": "ListItem", position: 1, name: "প্রচ্ছদ", item: siteOrigin },
+            {
+              "@type": "ListItem",
+              position: 2,
+              name: article.category || "সংবাদ",
+              item: `${siteOrigin}/?c=${encodeURIComponent(article.category || "সংবাদ")}`,
+            },
+            { "@type": "ListItem", position: 3, name: article.title, item: canonicalUrl },
+          ],
+        },
+      ],
     }).replace(/</g, "\\u003c");
 
     const paragraphs = rawBody
@@ -204,6 +239,9 @@ export default async function handler(req: VercelReq, res: VercelRes) {
   <meta name="keywords" content="${escapeHtml(seoKeywords.join(", "))}" />
   <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
   <link rel="canonical" href="${escapeHtml(canonicalUrl)}" />
+  <link rel="alternate" hreflang="bn-BD" href="${escapeHtml(canonicalUrl)}" />
+  <link rel="alternate" hreflang="bn" href="${escapeHtml(canonicalUrl)}" />
+  <link rel="alternate" hreflang="x-default" href="${escapeHtml(canonicalUrl)}" />
   <meta property="og:type" content="article" />
   <meta property="og:locale" content="bn_BD" />
   <meta property="og:site_name" content="দৈনিক ফটিকছড়ি প্রবাহ" />

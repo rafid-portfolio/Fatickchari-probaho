@@ -977,7 +977,7 @@ export default async function HomePage({
   const legacyIdRaw = sp.id || sp.p || sp.news;
   const legacyClean = legacyIdRaw ? extractArticleIdFromInput(legacyIdRaw) : null;
   if (legacyClean && isValidArticleId(legacyClean)) {
-    redirect(getArticlePermalinkPath(legacyClean));
+    redirect(encodeURI(getArticlePermalinkPath(legacyClean)));
   }
 
   const categoryFilter = (sp.c || "").trim();
@@ -1022,7 +1022,7 @@ export default async function NewsIndexRedirect({
   const raw = sp.id || sp.p || sp.news;
   const clean = raw ? extractArticleIdFromInput(raw) : null;
   if (clean && isValidArticleId(clean)) {
-    redirect(getArticlePermalinkPath(clean));
+    redirect(encodeURI(getArticlePermalinkPath(clean)));
   }
   redirect("/");
 }
@@ -1159,7 +1159,7 @@ export async function generateMetadata({
   }
 
   const siteUrl = getCanonicalSiteUrl(snapshot.settings.site_url);
-  const canonicalUrl = getArticleCanonicalUrl(article, snapshot.settings.site_url);
+  const canonicalUrl = encodeURI(getArticleCanonicalUrl(article, snapshot.settings.site_url));
   const description = getExcerpt(article.body, 155);
   const publishedTime = article.published_at || article.created_at;
   const modifiedTime = article.updated_at || publishedTime;
@@ -1169,8 +1169,10 @@ export async function generateMetadata({
     new Set([
       ...articleTags,
       article.category,
-      "ফটিকছড়ি",
-      "চট্টগ্রাম",
+      \`\${article.category} সংবাদ\`,
+      "ফটিকছড়ি সংবাদ",
+      "ফটিকছড়ি খবর",
+      "চট্টগ্রাম সংবাদ",
       "বাংলা সংবাদ",
       "দৈনিক ফটিকছড়ি প্রবাহ",
     ])
@@ -1182,6 +1184,10 @@ export async function generateMetadata({
     keywords: seoKeywords,
     alternates: {
       canonical: canonicalUrl,
+      languages: {
+        "bn-BD": canonicalUrl,
+        bn: canonicalUrl,
+      },
     },
     authors: [{ name: "নিজস্ব প্রতিবেদক" }],
     openGraph: {
@@ -1245,7 +1251,7 @@ export default async function NewsDetailPage({
   }
 
   const siteUrl = getCanonicalSiteUrl(snapshot.settings.site_url);
-  const canonicalUrl = getArticleCanonicalUrl(article, snapshot.settings.site_url);
+  const canonicalUrl = encodeURI(getArticleCanonicalUrl(article, snapshot.settings.site_url));
   const absImage = toAbsolutePublicUrl(article.image_url, siteUrl) || \`\${siteUrl}/logo.png\`;
   const publishedIso = article.published_at || article.created_at;
   const modifiedIso = article.updated_at || publishedIso;
@@ -1281,8 +1287,10 @@ export default async function NewsDetailPage({
     new Set([
       ...articleTags,
       article.category,
-      "ফটিকছড়ি",
-      "চট্টগ্রাম",
+      \`\${article.category} সংবাদ\`,
+      "ফটিকছড়ি সংবাদ",
+      "ফটিকছড়ি খবর",
+      "চট্টগ্রাম সংবাদ",
       "বাংলা সংবাদ",
       "দৈনিক ফটিকছড়ি প্রবাহ",
     ])
@@ -1298,13 +1306,15 @@ export default async function NewsDetailPage({
           "@id": canonicalUrl,
         },
         headline: article.title,
+        alternativeHeadline: \`\${article.title} — \${article.category}\`,
         description: getExcerpt(article.body, 155),
         keywords: seoKeywords.join(", "),
         image: [absImage],
         datePublished: publishedIso,
         dateModified: modifiedIso,
         articleSection: article.category,
-        inLanguage: "bn",
+        inLanguage: "bn-BD",
+        isAccessibleForFree: true,
         author: {
           "@type": "Person",
           name: "নিজস্ব প্রতিবেদক",
@@ -1538,7 +1548,7 @@ export default async function LegacyArticleRedirect({
 }) {
   const { id } = await params;
   const cleanId = extractArticleIdFromInput(id) || id;
-  redirect(getArticlePermalinkPath(cleanId));
+  redirect(encodeURI(getArticlePermalinkPath(cleanId)));
 }
 `
   );
@@ -1649,11 +1659,13 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       for (const row of data) {
         if (!row.id) continue;
         entries.push({
-          url: getArticleCanonicalUrl({
-            id: String(row.id),
-            title: row.title,
-            category: row.category,
-          }),
+          url: encodeURI(
+            getArticleCanonicalUrl({
+              id: String(row.id),
+              title: row.title,
+              category: row.category,
+            })
+          ),
           lastModified: new Date(row.updated_at || row.created_at || Date.now()),
           changeFrequency: "weekly",
           priority: 0.9,
@@ -1726,11 +1738,13 @@ export async function GET() {
   const urlsXml = rows
     .map((item) => {
       const loc = escapeXml(
-        getArticleCanonicalUrl({
-          id: String(item.id),
-          title: item.title,
-          category: item.category,
-        })
+        encodeURI(
+          getArticleCanonicalUrl({
+            id: String(item.id),
+            title: item.title,
+            category: item.category,
+          })
+        )
       );
       const pubIso = escapeXml(new Date(item.published_at || item.created_at).toISOString());
       const title = escapeXml(item.title.trim());
@@ -1815,9 +1829,11 @@ export async function GET() {
   const itemsXml = rows
     .map((item) => {
       const link = escapeXml(
-        getArticleCanonicalUrl(
-          { id: String(item.id), title: item.title, category: item.category },
-          siteUrl
+        encodeURI(
+          getArticleCanonicalUrl(
+            { id: String(item.id), title: item.title, category: item.category },
+            siteUrl
+          )
         )
       );
       const pubDate = escapeXml(new Date(item.published_at || item.created_at).toUTCString());

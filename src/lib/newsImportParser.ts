@@ -245,7 +245,7 @@ export function suggestSeoHashtags(params: {
 function stripNoiseFromBlock(raw: string): string {
   let text = String(raw || "")
     .replace(/\r\n/g, "\n")
-    .replace(/[\u200B-\u200D\uFEFF]/g, "")
+    .replace(/[\u200B\u200E\u200F\uFEFF]/g, "")
     .trim();
 
   for (let i = 0; i < 3; i++) {
@@ -359,9 +359,11 @@ export function cleanImportedNewsContent(params: {
   } else if (extraBodyLines.length > 0) {
     const existingSet = new Set(finalParagraphs.map(normalizeCompare));
     for (const extra of extraBodyLines) {
-      if (!existingSet.has(normalizeCompare(extra)) && normalizeCompare(extra) !== headlineKey) {
-        finalParagraphs.push(extra);
-      }
+      const extraKey = normalizeCompare(extra);
+      if (!extraKey || extraKey === headlineKey || existingSet.has(extraKey)) continue;
+      if (finalParagraphs.some((p) => normalizeCompare(p).includes(extraKey))) continue;
+      finalParagraphs.push(extra);
+      existingSet.add(extraKey);
     }
   }
 

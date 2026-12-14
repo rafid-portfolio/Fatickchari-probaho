@@ -40,11 +40,23 @@ function normalizeOrigin(raw?: string | null): string | null {
   }
 }
 
-export default async function handler(_req: VercelReq, res: VercelRes) {
+function getRequestOrigin(req: VercelReq): string | null {
+  const rawHost = req.headers?.["x-forwarded-host"] || req.headers?.host;
+  const host = (Array.isArray(rawHost) ? rawHost[0] : rawHost || "").split(",")[0].trim();
+  if (!host || /^(localhost|127\.0\.0\.1|0\.0\.0\.0)(:\d+)?$/i.test(host) || host.endsWith(".run.app")) {
+    return null;
+  }
+  const rawProto = req.headers?.["x-forwarded-proto"];
+  const proto = (Array.isArray(rawProto) ? rawProto[0] : rawProto || "https").split(",")[0].trim() || "https";
+  return normalizeOrigin(`${proto}://${host}`);
+}
+
+export default async function handler(req: VercelReq, res: VercelRes) {
   const sbUrl = (getEnv("VITE_SUPABASE_URL") || getEnv("NEXT_PUBLIC_SUPABASE_URL")).replace(/\/+$/, "");
   const sbKey = getEnv("VITE_SUPABASE_ANON_KEY") || getEnv("NEXT_PUBLIC_SUPABASE_ANON_KEY");
   let siteOrigin =
     normalizeOrigin(getEnv("VITE_SITE_URL") || getEnv("NEXT_PUBLIC_SITE_URL")) ||
+    getRequestOrigin(req) ||
     DEFAULT_SITE_URL;
 
   let articles: Array<{
@@ -115,7 +127,7 @@ export default async function handler(_req: VercelReq, res: VercelRes) {
     `  <url>\n    <loc>${escapeXml(siteOrigin)}/</loc>\n    <lastmod>${nowIso}</lastmod>\n    <changefreq>always</changefreq>\n    <priority>1.0</priority>\n  </url>`,
     `  <url>\n    <loc>${escapeXml(siteOrigin)}/epaper</loc>\n    <lastmod>${nowIso}</lastmod>\n    <changefreq>daily</changefreq>\n    <priority>0.8</priority>\n  </url>`,
     ...articles.map((a) => {
-      const loc = `${siteOrigin}${buildArticlePermalinkPath(a)}`;
+      const loc = encodeURI(`${siteOrigin}${buildArticlePermalinkPath(a)}`);
       const lastMod = new Date(a.updated_at || a.created_at || Date.now()).toISOString();
       return `  <url>\n    <loc>${escapeXml(loc)}</loc>\n    <lastmod>${lastMod}</lastmod>\n    <changefreq>weekly</changefreq>\n    <priority>0.9</priority>\n  </url>`;
     }),

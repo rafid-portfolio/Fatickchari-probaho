@@ -40,11 +40,23 @@ function normalizeOrigin(raw?: string | null): string | null {
   }
 }
 
-export default async function handler(_req: VercelReq, res: VercelRes) {
+function getRequestOrigin(req: VercelReq): string | null {
+  const rawHost = req.headers?.["x-forwarded-host"] || req.headers?.host;
+  const host = (Array.isArray(rawHost) ? rawHost[0] : rawHost || "").split(",")[0].trim();
+  if (!host || /^(localhost|127\.0\.0\.1|0\.0\.0\.0)(:\d+)?$/i.test(host) || host.endsWith(".run.app")) {
+    return null;
+  }
+  const rawProto = req.headers?.["x-forwarded-proto"];
+  const proto = (Array.isArray(rawProto) ? rawProto[0] : rawProto || "https").split(",")[0].trim() || "https";
+  return normalizeOrigin(`${proto}://${host}`);
+}
+
+export default async function handler(req: VercelReq, res: VercelRes) {
   const sbUrl = (getEnv("VITE_SUPABASE_URL") || getEnv("NEXT_PUBLIC_SUPABASE_URL")).replace(/\/+$/, "");
   const sbKey = getEnv("VITE_SUPABASE_ANON_KEY") || getEnv("NEXT_PUBLIC_SUPABASE_ANON_KEY");
   let siteOrigin =
     normalizeOrigin(getEnv("VITE_SITE_URL") || getEnv("NEXT_PUBLIC_SITE_URL")) ||
+    getRequestOrigin(req) ||
     DEFAULT_SITE_URL;
 
   let articles: Array<{
@@ -132,7 +144,7 @@ export default async function handler(_req: VercelReq, res: VercelRes) {
   }
 
   const items = articles.map((a) => {
-    const link = `${siteOrigin}${buildArticlePermalinkPath(a)}`;
+    const link = encodeURI(`${siteOrigin}${buildArticlePermalinkPath(a)}`);
     const pubDate = new Date(a.published_at || a.created_at || Date.now()).toUTCString();
     const cleanBody = a.body.replace(/\s+/g, " ").trim();
     const desc = cleanBody.length > 220 ? `${cleanBody.slice(0, 220).trim()}...` : cleanBody;

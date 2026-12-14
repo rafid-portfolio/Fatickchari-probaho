@@ -706,7 +706,7 @@ async function startServer() {
       `  <url>\n    <loc>${escapeXml(siteOrigin)}/</loc>\n    <lastmod>${nowIso}</lastmod>\n    <changefreq>always</changefreq>\n    <priority>1.0</priority>\n  </url>`,
       `  <url>\n    <loc>${escapeXml(siteOrigin)}/epaper</loc>\n    <lastmod>${nowIso}</lastmod>\n    <changefreq>daily</changefreq>\n    <priority>0.8</priority>\n  </url>`,
       ...articles.map((a) => {
-        const loc = `${siteOrigin}${buildArticlePermalinkPath(a)}`;
+        const loc = encodeURI(`${siteOrigin}${buildArticlePermalinkPath(a)}`);
         const lastMod = new Date(a.updated_at || a.created_at || Date.now()).toISOString();
         return `  <url>\n    <loc>${escapeXml(loc)}</loc>\n    <lastmod>${lastMod}</lastmod>\n    <changefreq>weekly</changefreq>\n    <priority>0.9</priority>\n  </url>`;
       }),
@@ -727,7 +727,7 @@ async function startServer() {
     });
     const list = recent.length > 0 ? recent : all.slice(0, 50);
     const entries = list.map((a) => {
-      const loc = `${siteOrigin}${buildArticlePermalinkPath(a)}`;
+      const loc = encodeURI(`${siteOrigin}${buildArticlePermalinkPath(a)}`);
       const pubIso = new Date(a.published_at || a.created_at).toISOString();
       return [
         "  <url>",
@@ -753,7 +753,7 @@ async function startServer() {
     const siteOrigin = getSiteOriginForFeed();
     const articles = await fetchPublishedArticlesForSeo(100);
     const items = articles.map((a) => {
-      const link = `${siteOrigin}${buildArticlePermalinkPath(a)}`;
+      const link = encodeURI(`${siteOrigin}${buildArticlePermalinkPath(a)}`);
       const pubDate = new Date(a.published_at || a.created_at).toUTCString();
       const desc = a.body.replace(/\s+/g, " ").trim().slice(0, 220);
       return [
@@ -880,18 +880,22 @@ async function startServer() {
                   new Set([
                     ...parsedTags,
                     article.category || "সংবাদ",
-                    "ফটিকছড়ি",
-                    "চট্টগ্রাম",
+                    `${article.category || "সংবাদ"} সংবাদ`,
+                    "ফটিকছড়ি সংবাদ",
+                    "ফটিকছড়ি খবর",
+                    "চট্টগ্রাম সংবাদ",
                     "বাংলা সংবাদ",
                     "দৈনিক ফটিকছড়ি প্রবাহ",
                   ])
                 );
 
-                const canonicalUrl = `${siteOrigin}${buildArticlePermalinkPath({
-                  id: String(article.id ?? articleId),
-                  title: article.title,
-                  category: article.category,
-                })}`;
+                const canonicalUrl = encodeURI(
+                  `${siteOrigin}${buildArticlePermalinkPath({
+                    id: String(article.id ?? articleId),
+                    title: article.title,
+                    category: article.category,
+                  })}`
+                );
                 const titleEsc = escapeHtmlAttr(`${article.title} — দৈনিক ফটিকছড়ি প্রবাহ`);
                 const ogTitleEsc = escapeHtmlAttr(article.title);
                 const descEsc = escapeHtmlAttr(
@@ -930,13 +934,15 @@ async function startServer() {
                   "@type": "NewsArticle",
                   mainEntityOfPage: { "@type": "WebPage", "@id": canonicalUrl },
                   headline: article.title,
+                  alternativeHeadline: `${article.title} — ${article.category || "সংবাদ"}`,
                   description: String(article.body || "").replace(/\s+/g, " ").trim().slice(0, 155),
                   keywords: seoKeywords.join(", "),
                   image: [absImg],
                   datePublished: pubDate || new Date().toISOString(),
                   dateModified: pubDate || new Date().toISOString(),
                   articleSection: article.category || "সংবাদ",
-                  inLanguage: "bn",
+                  inLanguage: "bn-BD",
+                  isAccessibleForFree: true,
                   author: { "@type": "Person", name: "নিজস্ব প্রতিবেদক" },
                   publisher: {
                     "@type": "NewsMediaOrganization",
@@ -956,6 +962,8 @@ async function startServer() {
 
                 const extraMeta: string[] = [];
                 extraMeta.push(
+                  `<link rel="alternate" hreflang="bn-BD" href="${canonicalEsc}" />`,
+                  `<link rel="alternate" hreflang="bn" href="${canonicalEsc}" />`,
                   `<meta name="keywords" content="${escapeHtmlAttr(seoKeywords.join(", "))}" />`
                 );
                 if (pubDate) {

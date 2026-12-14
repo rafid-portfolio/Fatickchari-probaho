@@ -11,6 +11,7 @@ import {
   loadSinglePublicArticleDetailed,
   PublicArticle,
   PublicPortalSnapshot,
+  safeDecodeUriSegment,
 } from "../../lib/publicPortalData";
 import { ArticleDetailView } from "./ArticleDetailView";
 import { EPaperPageView } from "./EPaperPageView";
@@ -140,13 +141,28 @@ export const PublicPortalRouter: React.FC = () => {
       setMeta("name", "twitter:description", description);
       setMeta("name", "twitter:image", `${siteOrigin}/logo.png`);
 
+      const encodedCanonical = encodeURI(canonical);
       let canonicalLink = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
       if (!canonicalLink) {
         canonicalLink = document.createElement("link");
         canonicalLink.setAttribute("rel", "canonical");
         document.head.appendChild(canonicalLink);
       }
-      canonicalLink.setAttribute("href", canonical);
+      canonicalLink.setAttribute("href", encodedCanonical);
+
+      const setHreflang = (lang: string, href: string) => {
+        let link = document.querySelector<HTMLLinkElement>(`link[rel="alternate"][hreflang="${lang}"]`);
+        if (!link) {
+          link = document.createElement("link");
+          link.setAttribute("rel", "alternate");
+          link.setAttribute("hreflang", lang);
+          document.head.appendChild(link);
+        }
+        link.setAttribute("href", href);
+      };
+      setHreflang("bn-BD", encodedCanonical);
+      setHreflang("bn", encodedCanonical);
+      setHreflang("x-default", encodedCanonical);
       return;
     }
 
@@ -192,10 +208,14 @@ export const PublicPortalRouter: React.FC = () => {
   useEffect(() => {
     if (!loc.articleId || !detailArticle) return;
     const canonicalPath = getArticlePermalinkPath(detailArticle);
-    if (canonicalPath && window.location.pathname !== canonicalPath) {
+    if (
+      canonicalPath &&
+      safeDecodeUriSegment(window.location.pathname) !== safeDecodeUriSegment(canonicalPath)
+    ) {
       window.history.replaceState({}, "", canonicalPath);
       setLoc((prev) =>
-        prev.pathname === canonicalPath && prev.fullPath === canonicalPath
+        safeDecodeUriSegment(prev.pathname) === safeDecodeUriSegment(canonicalPath) &&
+        safeDecodeUriSegment(prev.fullPath) === safeDecodeUriSegment(canonicalPath)
           ? prev
           : { ...prev, pathname: canonicalPath, fullPath: canonicalPath }
       );

@@ -55,7 +55,7 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
 
     const resolvedSiteUrl = getCanonicalSiteUrl(siteUrl);
     const excerpt = article.body.replace(/\s+/g, " ").trim().slice(0, 155);
-    const canonicalUrl = getArticleCanonicalUrl(article, siteUrl);
+    const canonicalUrl = encodeURI(getArticleCanonicalUrl(article, siteUrl));
     const absImage =
       toAbsolutePublicUrl(article.image_url, siteUrl) || `${resolvedSiteUrl}/logo.png`;
     const publishedIso = article.published_at || article.created_at;
@@ -66,8 +66,10 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
     for (const kw of [
       ...articleTags,
       article.category,
-      "ফটিকছড়ি",
-      "চট্টগ্রাম",
+      `${article.category} সংবাদ`,
+      "ফটিকছড়ি সংবাদ",
+      "ফটিকছড়ি খবর",
+      "চট্টগ্রাম সংবাদ",
       "বাংলা সংবাদ",
       "দৈনিক ফটিকছড়ি প্রবাহ",
     ]) {
@@ -119,6 +121,20 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
     }
     canonicalLink.setAttribute("href", canonicalUrl);
 
+    const setHreflang = (lang: string, href: string) => {
+      let link = document.querySelector<HTMLLinkElement>(`link[rel="alternate"][hreflang="${lang}"]`);
+      if (!link) {
+        link = document.createElement("link");
+        link.setAttribute("rel", "alternate");
+        link.setAttribute("hreflang", lang);
+        document.head.appendChild(link);
+      }
+      link.setAttribute("href", href);
+    };
+    setHreflang("bn-BD", canonicalUrl);
+    setHreflang("bn", canonicalUrl);
+    setHreflang("x-default", canonicalUrl);
+
     const newsArticleJsonLd = {
       "@context": "https://schema.org",
       "@graph": [
@@ -129,13 +145,15 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
             "@id": canonicalUrl,
           },
           headline: article.title,
+          alternativeHeadline: `${article.title} — ${article.category}`,
           description: excerpt,
           keywords: seoKeywords.join(", "),
           image: [absImage],
           datePublished: publishedIso,
           dateModified: modifiedIso,
           articleSection: article.category,
-          inLanguage: "bn",
+          inLanguage: "bn-BD",
+          isAccessibleForFree: true,
           author: {
             "@type": "Person",
             name: "নিজস্ব প্রতিবেদক",

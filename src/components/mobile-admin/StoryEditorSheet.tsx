@@ -53,11 +53,45 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
       ? [article.category, ...baseCategories]
       : baseCategories;
 
-  const [title, setTitle] = useState(article?.title || "");
-  const [category, setCategory] = useState(article?.category || categoryOptions[0]);
-  const [body, setBody] = useState(article?.body || "");
-  const [tagsInput, setTagsInput] = useState(article?.tags || "");
-  const [imageUrl, setImageUrl] = useState<string | null>(article?.image_url || null);
+  const draftStorageKey = `fp_admin_story_draft_v1_${article?.id ? String(article.id) : "new"}`;
+  const readRecoveredDraft = (): {
+    title?: string;
+    category?: string;
+    body?: string;
+    tagsInput?: string;
+    imageUrl?: string | null;
+    smartInput?: string;
+  } | null => {
+    if (typeof window === "undefined") return null;
+    try {
+      const raw = window.localStorage.getItem(draftStorageKey);
+      if (!raw) return null;
+      return JSON.parse(raw) as {
+        title?: string;
+        category?: string;
+        body?: string;
+        tagsInput?: string;
+        imageUrl?: string | null;
+        smartInput?: string;
+      };
+    } catch {
+      return null;
+    }
+  };
+  const recoveredDraftRef = useRef(readRecoveredDraft());
+  const recovered = recoveredDraftRef.current;
+
+  const [title, setTitle] = useState(() => recovered?.title ?? article?.title ?? "");
+  const [category, setCategory] = useState(
+    () => recovered?.category ?? article?.category ?? categoryOptions[0]
+  );
+  const [body, setBody] = useState(() => recovered?.body ?? article?.body ?? "");
+  const [tagsInput, setTagsInput] = useState(
+    () => recovered?.tagsInput ?? article?.tags ?? ""
+  );
+  const [imageUrl, setImageUrl] = useState<string | null>(
+    () => (recovered && "imageUrl" in recovered ? recovered.imageUrl ?? null : article?.image_url ?? null)
+  );
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [saving, setSaving] = useState(false);
   const [deleteArmed, setDeleteArmed] = useState(false);
@@ -67,12 +101,80 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
   const [publishedFeedbackMsg, setPublishedFeedbackMsg] = useState("");
   const [linkCopied, setLinkCopied] = useState(false);
 
-  const [smartInput, setSmartInput] = useState("");
+  const [smartInput, setSmartInput] = useState(() => recovered?.smartInput ?? "");
   const [importingNews, setImportingNews] = useState(false);
   const [importFeedback, setImportFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const importedRemoteImgRef = useRef<string | null>(null);
+
+  const clearRecoveredDraft = () => {
+    try {
+      window.localStorage.removeItem(draftStorageKey);
+    } catch {
+      // Ignore storage error
+    }
+  };
+
+  const handleCloseEditor = () => {
+    clearRecoveredDraft();
+    onClose();
+  };
+
+  useEffect(() => {
+    if (publishedStory) {
+      clearRecoveredDraft();
+      return;
+    }
+    const hasDraftChanges = article
+      ? title !== (article.title || "") ||
+        body !== (article.body || "") ||
+        tagsInput !== (article.tags || "") ||
+        category !== (article.category || categoryOptions[0]) ||
+        imageUrl !== (article.image_url || null)
+      : Boolean(
+          title.trim() ||
+            body.trim() ||
+            tagsInput.trim() ||
+            smartInput.trim() ||
+            imageUrl
+        );
+
+    try {
+      if (!hasDraftChanges) {
+        window.localStorage.removeItem(draftStorageKey);
+        return;
+      }
+      const safeImage =
+        imageUrl && (!imageUrl.startsWith("data:image/") || imageUrl.length < 450_000)
+          ? imageUrl
+          : null;
+      window.localStorage.setItem(
+        draftStorageKey,
+        JSON.stringify({
+          title,
+          category,
+          body,
+          tagsInput,
+          imageUrl: safeImage,
+          smartInput,
+        })
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [
+    article,
+    body,
+    category,
+    categoryOptions,
+    draftStorageKey,
+    imageUrl,
+    publishedStory,
+    smartInput,
+    tagsInput,
+    title,
+  ]);
 
   const uploadDataUrlToStorage = async (dataUrl: string): Promise<string | null> => {
     if (!supabase || !dataUrl.startsWith("data:image/")) return null;
@@ -283,15 +385,20 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
       if (catHint) setCategory(catHint);
 
       const bodyTruncated = Boolean(data.body_truncated);
+      const isFbUrl = isFacebookUrl(importUrl);
       if (bodyTruncated) {
         setSmartInput("");
       }
       setImportFeedback({
         ok: !bodyTruncated && hasImportedImage,
         text: bodyTruncated
-          ? hasImportedImage
-            ? "শিরোনাম, ছবি ও হ্যাশট্যাগ বসেছে — তবে Facebook পুরো বিস্তারিত দেয়নি (অর্ধেক এসেছে)। Facebook পোস্টের পুরো লেখা কপি করে এখানে পেস্ট করুন!"
-            : "শিরোনাম ও হ্যাশট্যাগ বসেছে — তবে Facebook পুরো বিস্তারিত ও ছবি দেয়নি। পোস্টের পুরো লেখা কপি করে এখানে পেস্ট করুন ও ছবি যোগ করুন।"
+          ? isFbUrl
+            ? hasImportedImage
+              ? "শিরোনাম, ছবি ও হ্যাশট্যাগ বসেছে — তবে Facebook পুরো বিস্তারিত দেয়নি (অর্ধেক এসেছে)। Facebook পোস্টের পুরো লেখা কপি করে এখানে পেস্ট করুন!"
+              : "শিরোনাম ও হ্যাশট্যাগ বসেছে — তবে Facebook পুরো বিস্তারিত ও ছবি দেয়নি। পোস্টের পুরো লেখা কপি করে এখানে পেস্ট করুন ও ছবি যোগ করুন।"
+            : hasImportedImage
+            ? "শিরোনাম, ছবি ও হ্যাশট্যাগ বসেছে — তবে এই লিংকটি পুরো বিস্তারিত দেয়নি (অর্ধেক এসেছে)। মূল লেখার পুরো অংশ কপি করে এখানে পেস্ট করুন!"
+            : "শিরোনাম ও হ্যাশট্যাগ বসেছে — তবে এই লিংকটি পুরো বিস্তারিত ও ছবি দেয়নি। পুরো লেখা কপি করে পেস্ট করুন ও ছবি যোগ করুন।"
           : hasImportedImage
           ? "লিংক থেকে অপ্রয়োজনীয় লেখা বাদ দিয়ে সুন্দরভাবে শিরোনাম, খবর, ছবি ও হ্যাশট্যাগ বসানো হয়েছে!"
           : "শিরোনাম, খবর ও হ্যাশট্যাগ বসানো হয়েছে! এই লিংকে সরাসরি ছবি পাওয়া যায়নি—গ্যালারি থেকে বা কপি করে (Ctrl+V) ছবি যোগ করুন।",
@@ -364,7 +471,7 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
     category?: string;
   }) => {
     const permalink = buildArticlePermalink(targetArticle, siteUrl);
-    const ok = await copyTextToClipboard(permalink);
+    const ok = await copyTextToClipboard(encodeURI(permalink));
     if (ok) {
       setLinkCopied(true);
       onToast("সংবাদের লিংক কপি হয়েছে");
@@ -507,6 +614,7 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
       }
 
       await onSaved(successMsg);
+      clearRecoveredDraft();
 
       if (targetStatus === "published" && savedRecord) {
         setPublishedFeedbackMsg(successMsg);
@@ -538,6 +646,7 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
       const { error } = await supabase.from("articles").delete().eq("id", dbId);
       if (error) throw new Error(error.message);
       await saveArticleTagsToSettings(supabase, rawId, "");
+      clearRecoveredDraft();
       await onSaved("খবরটি মুছে ফেলা হয়েছে");
       onClose();
     } catch (err) {
@@ -666,7 +775,7 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
           <button
             type="button"
             className="ma-icon-btn-light"
-            onClick={onClose}
+            onClick={handleCloseEditor}
             aria-label="বন্ধ করুন"
           >
             <CloseIcon />

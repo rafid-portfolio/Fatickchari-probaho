@@ -74,7 +74,7 @@ export const ArticleShareBar: React.FC<ArticleShareBarProps> = ({
   }, []);
 
   const handleCopyLink = useCallback(async () => {
-    const didCopy = await copyTextToClipboard(canonicalUrl);
+    const didCopy = await copyTextToClipboard(encodeURI(canonicalUrl));
     if (didCopy) {
       setCopied("link");
       window.setTimeout(() => setCopied("none"), 2400);
@@ -82,7 +82,8 @@ export const ArticleShareBar: React.FC<ArticleShareBarProps> = ({
   }, [canonicalUrl, copyTextToClipboard]);
 
   const handleMessengerShare = useCallback(async () => {
-    await copyTextToClipboard(canonicalUrl);
+    const shareSafeUrl = encodeURI(canonicalUrl);
+    await copyTextToClipboard(shareSafeUrl);
 
     const isMobile =
       typeof navigator !== "undefined" &&
@@ -99,7 +100,7 @@ export const ArticleShareBar: React.FC<ArticleShareBarProps> = ({
         await navigator.share({
           title,
           text: title,
-          url: canonicalUrl,
+          url: encodeURI(canonicalUrl),
         });
         return;
       } catch {
@@ -117,7 +118,7 @@ export const ArticleShareBar: React.FC<ArticleShareBarProps> = ({
         await navigator.share({
           title,
           text: title,
-          url: canonicalUrl,
+          url: encodeURI(canonicalUrl),
         });
       } catch {
         // User dismissed share sheet

@@ -495,7 +495,7 @@ export const AnalyticsTab: React.FC<AnalyticsTabProps> = ({
 
   const handleCopyStoryLink = async (story: AdminArticle) => {
     const link = buildArticlePermalink(story, settings?.site_url);
-    const ok = await copyTextToClipboard(link);
+    const ok = await copyTextToClipboard(encodeURI(link));
     if (ok) {
       setCopiedId(story.id);
       onToast("সংবাদের লিংক কপি হয়েছে");

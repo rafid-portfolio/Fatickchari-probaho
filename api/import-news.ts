@@ -385,15 +385,39 @@ function normalizeTargetUrl(rawUrl: string): URL {
 }
 
 function decodeHtmlEntities(input: string): string {
-  return input
+  return String(input || "")
     .replace(/&amp;/gi, "&")
     .replace(/&quot;/gi, '"')
-    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&#39;|&apos;|&rsquo;|&lsquo;/gi, "'")
+    .replace(/&ldquo;|&rdquo;/gi, '"')
+    .replace(/&ndash;/gi, "–")
+    .replace(/&mdash;/gi, "—")
+    .replace(/&hellip;/gi, "…")
     .replace(/&lt;/gi, "<")
     .replace(/&gt;/gi, ">")
     .replace(/&nbsp;/gi, " ")
-    .replace(/&#(\d+);/g, (_m, dec) => String.fromCharCode(Number(dec)))
-    .replace(/&#x([0-9a-f]+);/gi, (_m, hex) => String.fromCharCode(parseInt(hex, 16)));
+    .replace(/&#(\d+);/g, (_m, dec) => {
+      const code = Number(dec);
+      if (Number.isInteger(code) && code > 0 && code <= 0x10ffff) {
+        try {
+          return String.fromCodePoint(code);
+        } catch {
+          return "";
+        }
+      }
+      return "";
+    })
+    .replace(/&#x([0-9a-f]+);/gi, (_m, hex) => {
+      const code = parseInt(hex, 16);
+      if (Number.isInteger(code) && code > 0 && code <= 0x10ffff) {
+        try {
+          return String.fromCodePoint(code);
+        } catch {
+          return "";
+        }
+      }
+      return "";
+    });
 }
 
 function stripHtmlTags(html: string): string {
@@ -413,7 +437,7 @@ function stripHtmlTagsPreserveBreaks(html: string): string {
       .replace(/<script[\s\S]*?<\/script>/gi, " ")
       .replace(/<style[\s\S]*?<\/style>/gi, " ")
       .replace(/<br\s*\/?>/gi, "\n")
-      .replace(/<\/(?:p|div|li|h[1-6]|blockquote)>/gi, "\n\n")
+      .replace(/<\/(?:p|div|li|h[1-6]|blockquote|section)>/gi, "\n\n")
       .replace(/<[^>]+>/g, " ")
       .replace(/[ \t\f\v]+/g, " ")
       .replace(/ *\n */g, "\n")
@@ -479,29 +503,53 @@ function extractCanonicalUrlFromHtml(html: string, baseUrl: string): string | nu
   }
 }
 
-function extractPostMessageContainerHtml(html: string): string | null {
-  const openTagRe =
-    /<div\b[^>]*(?:class=["'][^"']*(?:userContent|_5pbx|post_message)[^"']*["']|data-testid=["']post_message["'])[^>]*>/gi;
+function extractBalancedTagBlocks(
+  html: string,
+  openTagRe: RegExp,
+  tagName: string,
+  maxBlocks = 8
+): string[] {
+  const blocks: string[] = [];
+  const tagRe = new RegExp(`<(\\/?)${tagName}\\b[^>]*>`, "gi");
   let match: RegExpExecArray | null;
   while ((match = openTagRe.exec(html)) !== null) {
     const startIdx = match.index + match[0].length;
-    const tagRe = /<(\/?)div\b[^>]*>/gi;
     tagRe.lastIndex = startIdx;
     let depth = 1;
+    let endIdx = Math.min(html.length, startIdx + 200_000);
     let tagMatch: RegExpExecArray | null;
     while ((tagMatch = tagRe.exec(html)) !== null) {
       if (tagMatch[1] === "/") {
         depth -= 1;
         if (depth === 0) {
-          return html.slice(startIdx, tagMatch.index);
+          endIdx = tagMatch.index;
+          break;
         }
       } else if (!tagMatch[0].endsWith("/>")) {
         depth += 1;
       }
+      if (tagMatch.index - startIdx > 250_000) break;
     }
-    return html.slice(startIdx, Math.min(html.length, startIdx + 120_000));
+    blocks.push(html.slice(startIdx, endIdx));
+    if (blocks.length >= maxBlocks) break;
   }
-  return null;
+  return blocks;
+}
+
+function extractPostMessageContainerHtml(html: string): string | null {
+  const openTagRe =
+    /<div\b[^>]*(?:class=["'][^"']*(?:userContent|_5pbx|post_message|story_body_container)[^"']*["']|data-testid=["']post[-_]message["']|data-ad-(?:comet-)?preview=["']message["'])[^>]*>/gi;
+  const blocks = extractBalancedTagBlocks(html, openTagRe, "div", 6);
+  let best: string | null = null;
+  let bestLen = 0;
+  for (const b of blocks) {
+    const txtLen = stripHtmlTags(b).length;
+    if (txtLen > bestLen) {
+      best = b;
+      bestLen = txtLen;
+    }
+  }
+  return best;
 }
 
 function stripFacebookHiddenEllipsis(html: string): string {
@@ -572,7 +620,20 @@ function extractMetaTagsList(html: string): string[] {
   return out;
 }
 
-function extractJsonLdNews(html: string): { title?: string; body?: string; image?: string; keywords?: string[] } {
+function extractJsonLdNews(html: string): {
+  title?: string;
+  body?: string;
+  description?: string;
+  image?: string;
+  keywords?: string[];
+} {
+  let bestTitle = "";
+  let bestBody = "";
+  let bestDesc = "";
+  let bestImage = "";
+  const kwSet = new Set<string>();
+  const keywords: string[] = [];
+
   const matches = html.matchAll(/<script[^>]+type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi);
   for (const m of matches) {
     try {
@@ -580,28 +641,163 @@ function extractJsonLdNews(html: string): { title?: string; body?: string; image
       const items = Array.isArray(raw) ? raw : Array.isArray(raw?.["@graph"]) ? raw["@graph"] : [raw];
       for (const item of items) {
         if (!item || typeof item !== "object") continue;
-        const typeStr = String(item["@type"] || "");
-        if (/NewsArticle|Article|BlogPosting|ReportageNewsArticle/i.test(typeStr)) {
-          const title = typeof item.headline === "string" ? decodeHtmlEntities(item.headline.trim()) : "";
-          const body = typeof item.articleBody === "string" ? decodeHtmlEntities(item.articleBody.trim()) : "";
-          let image = "";
-          if (typeof item.image === "string") image = item.image;
-          else if (Array.isArray(item.image) && typeof item.image[0] === "string") image = item.image[0];
-          else if (item.image && typeof item.image.url === "string") image = item.image.url;
-          let keywords: string[] = [];
-          if (Array.isArray(item.keywords)) {
-            keywords = item.keywords.map((k: unknown) => decodeHtmlEntities(String(k || "").trim())).filter(Boolean);
-          } else if (typeof item.keywords === "string") {
-            keywords = item.keywords.split(/[,;]+/).map((k: string) => decodeHtmlEntities(k.trim())).filter(Boolean);
+        const typeVal = item["@type"];
+        const typeStr = Array.isArray(typeVal) ? typeVal.join(" ") : String(typeVal || "");
+        const isArticleType = /NewsArticle|Article|BlogPosting|ReportageNewsArticle|SocialMediaPosting/i.test(typeStr);
+        const isWebPageType = /WebPage/i.test(typeStr);
+        if (!isArticleType && !isWebPageType) continue;
+
+        const titleCand =
+          typeof item.headline === "string"
+            ? decodeHtmlEntities(item.headline.trim())
+            : typeof item.name === "string" && isArticleType
+            ? decodeHtmlEntities(item.name.trim())
+            : "";
+        const bodyCand =
+          typeof item.articleBody === "string" ? decodeHtmlEntities(item.articleBody.trim()) : "";
+        const descCand =
+          typeof item.description === "string" ? decodeHtmlEntities(item.description.trim()) : "";
+
+        if (titleCand && (!bestTitle || isArticleType)) {
+          bestTitle = titleCand;
+        }
+        if (bodyCand && bodyCand.length > bestBody.length) {
+          bestBody = bodyCand;
+        }
+        if (descCand && descCand.length > bestDesc.length) {
+          bestDesc = descCand;
+        }
+
+        if (!bestImage) {
+          if (typeof item.image === "string") bestImage = item.image;
+          else if (Array.isArray(item.image) && typeof item.image[0] === "string") bestImage = item.image[0];
+          else if (Array.isArray(item.image) && item.image[0] && typeof item.image[0].url === "string")
+            bestImage = item.image[0].url;
+          else if (item.image && typeof item.image.url === "string") bestImage = item.image.url;
+        }
+
+        const rawKws = Array.isArray(item.keywords)
+          ? item.keywords.map((k: unknown) => decodeHtmlEntities(String(k || "").trim()))
+          : typeof item.keywords === "string"
+          ? item.keywords.split(/[,;]+/).map((k: string) => decodeHtmlEntities(k.trim()))
+          : [];
+        for (const k of rawKws) {
+          if (k && !kwSet.has(k.toLowerCase())) {
+            kwSet.add(k.toLowerCase());
+            keywords.push(k);
           }
-          if (title || body) return { title, body, image, keywords };
         }
       }
     } catch {
       // Ignore malformed JSON-LD blocks
     }
   }
-  return {};
+  return {
+    title: bestTitle || undefined,
+    body: bestBody || undefined,
+    description: bestDesc || undefined,
+    image: bestImage || undefined,
+    keywords,
+  };
+}
+
+function extractNextDataNews(html: string): { title?: string; body?: string; image?: string } {
+  const m = html.match(/<script[^>]+id=["']__NEXT_DATA__["'][^>]*>([\s\S]*?)<\/script>/i);
+  if (!m?.[1]) return {};
+  try {
+    const parsed = JSON.parse(m[1].trim()) as unknown;
+    let bestTitle = "";
+    let bestImage = "";
+    const textChunks: string[] = [];
+    const seenChunk = new Set<string>();
+
+    const addChunk = (raw: string) => {
+      const text = stripHtmlTagsPreserveBreaks(raw).trim();
+      if (text.length < 25) return;
+      const key = text.toLowerCase();
+      if (!seenChunk.has(key)) {
+        seenChunk.add(key);
+        textChunks.push(text);
+      }
+    };
+
+    const walk = (node: unknown, depth: number) => {
+      if (!node || typeof node !== "object" || depth > 14) return;
+      if (Array.isArray(node)) {
+        for (let i = 0; i < node.length && i < 120; i++) {
+          walk(node[i], depth + 1);
+        }
+        return;
+      }
+      const rec = node as Record<string, unknown>;
+      if (!bestTitle && typeof rec.headline === "string" && rec.headline.trim().length > 10) {
+        bestTitle = decodeHtmlEntities(rec.headline.trim());
+      }
+      if (
+        typeof rec.type === "string" &&
+        /text|paragraph|html/i.test(rec.type) &&
+        typeof rec.text === "string"
+      ) {
+        addChunk(rec.text);
+      }
+      if (typeof rec.articleBody === "string") {
+        addChunk(rec.articleBody);
+      }
+      if (typeof rec.content === "string" && /<p\b/i.test(rec.content)) {
+        addChunk(rec.content);
+      }
+      if (!bestImage && typeof rec["hero-image-s3-key"] === "string") {
+        const s3 = rec["hero-image-s3-key"].trim();
+        if (/^https?:\/\//i.test(s3)) bestImage = s3;
+      }
+      for (const v of Object.values(rec)) {
+        if (v && typeof v === "object") walk(v, depth + 1);
+      }
+    };
+    walk(parsed, 0);
+    const body = textChunks.join("\n\n").trim();
+    return {
+      title: bestTitle || undefined,
+      body: body.length >= 80 ? body : undefined,
+      image: bestImage || undefined,
+    };
+  } catch {
+    return {};
+  }
+}
+
+function extractJsonObjectLiteralAt(source: string, braceStartIdx: number, maxScan = 80_000): string | null {
+  if (source[braceStartIdx] !== "{") return null;
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  const limit = Math.min(source.length, braceStartIdx + maxScan);
+  for (let i = braceStartIdx; i < limit; i++) {
+    const ch = source[i];
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === "\\") {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      continue;
+    }
+    if (ch === "{") {
+      depth += 1;
+    } else if (ch === "}") {
+      depth -= 1;
+      if (depth === 0) {
+        return source.slice(braceStartIdx, i + 1);
+      }
+    }
+  }
+  return null;
 }
 
 function extractFacebookEmbeddedPost(html: string): { text: string; image: string } {
@@ -612,10 +808,13 @@ function extractFacebookEmbeddedPost(html: string): { text: string; image: strin
   const considerText = (raw: string, priority: number) => {
     const clean = String(raw || "").trim();
     if (clean.length < 20 || isFacebookBoilerplateText(clean)) return;
+    const curTruncated = /(\.\.\.|…)\s*$/.test(bestText);
+    const nextTruncated = /(\.\.\.|…)\s*$/.test(clean);
     const isLongerUpgrade =
-      !/(\.\.\.|…)\s*$/.test(clean) &&
-      ((bestText.length < 100 && clean.length > bestText.length + 35) ||
-        clean.length > bestText.length + 80);
+      !nextTruncated &&
+      (curTruncated ||
+        (bestText.length < 100 && clean.length > bestText.length + 25) ||
+        clean.length > bestText.length + 60);
     if (
       priority > bestPriority ||
       (priority === bestPriority && clean.length > bestText.length) ||
@@ -658,10 +857,20 @@ function extractFacebookEmbeddedPost(html: string): { text: string; image: strin
         }
         const rec = node as Record<string, unknown>;
 
-        for (const msgKey of ["message", "story_message", "text_with_entities"]) {
-          const msgObj = rec[msgKey] as Record<string, unknown> | undefined;
-          if (!inComments && msgObj && typeof msgObj === "object" && typeof msgObj.text === "string") {
-            considerText(String(msgObj.text), inStory ? 2 : 1);
+        if (!inComments) {
+          for (const msgKey of ["message", "story_message", "text_with_entities"]) {
+            const val = rec[msgKey];
+            if (typeof val === "string") {
+              considerText(val, inStory ? 2 : 1);
+            } else if (val && typeof val === "object" && typeof (val as Record<string, unknown>).text === "string") {
+              considerText(String((val as Record<string, unknown>).text), inStory ? 2 : 1);
+            }
+          }
+          for (const descKey of ["caption", "description"]) {
+            const val = rec[descKey];
+            if (val && typeof val === "object" && typeof (val as Record<string, unknown>).text === "string") {
+              considerText(String((val as Record<string, unknown>).text), inStory ? 1 : 0);
+            }
           }
         }
 
@@ -696,7 +905,9 @@ function extractFacebookEmbeddedPost(html: string): { text: string; image: strin
           if (!v || typeof v !== "object") continue;
           const nextInComments =
             inComments ||
-            /^(?:comments|display_comments|comment_list_renderer|feedback|ufi_renderer)$/i.test(k);
+            /^(?:comments|display_comments|comment_list_renderer|comment_rendering_instance|top_level_comments|feedback|ufi_renderer)$/i.test(
+              k
+            );
           const nextInStory =
             inStory || /^(?:comet_sections|creation_story|story|attached_story)$/i.test(k);
           walk(v, depth + 1, nextInStory, nextInComments);
@@ -708,24 +919,26 @@ function extractFacebookEmbeddedPost(html: string): { text: string; image: strin
     }
   }
 
-  // 2. Regex fallback across all inline message blocks (handles non-strict-JSON script payloads)
-  const textPatterns = [
-    /"message"\s*:\s*\{[^{}]{0,500}"text"\s*:\s*"((?:\\.|[^"\\]){20,25000})"/gi,
-    /"comet_sections"[\s\S]{0,1200}?"text"\s*:\s*"((?:\\.|[^"\\]){20,25000})"/gi,
-  ];
-  for (const re of textPatterns) {
-    for (const m of html.matchAll(re)) {
-      if (!m[1]) continue;
-      try {
-        const decoded = JSON.parse(`"${m[1]}"`) as string;
-        considerText(decoded, 1);
-      } catch {
-        // Ignore decode failure
+  // 2. Balanced JSON-object fallback for inline JS / non-strict JSON payloads (handles ranges:[{...}] before "text")
+  const msgOpenRe = /"(?:message|story_message|text_with_entities)"\s*:\s*\{/gi;
+  let msgCount = 0;
+  for (const m of html.matchAll(msgOpenRe)) {
+    if (msgCount++ > 80) break;
+    const braceIdx = m.index !== undefined ? m.index + m[0].length - 1 : -1;
+    if (braceIdx < 0) continue;
+    const objLiteral = extractJsonObjectLiteralAt(html, braceIdx, 60_000);
+    if (!objLiteral) continue;
+    try {
+      const obj = JSON.parse(objLiteral) as { text?: unknown };
+      if (typeof obj?.text === "string") {
+        considerText(obj.text, 2);
       }
+    } catch {
+      // Ignore non-JSON snippet
     }
   }
 
-  // 3. Static/mbasic HTML fallback inside <div data-ft> / post_message / _5pbx / userContent
+  // 3. Static/mbasic HTML fallback inside <div data-ft> / post_message / _5pbx / userContent / story_body_container
   if (!bestText || /(?:\.\.\.|…)\s*$/.test(bestText)) {
     const bodyHtml = extractPostMessageContainerHtml(html);
     if (bodyHtml) {
@@ -761,25 +974,114 @@ function extractFacebookEmbeddedPost(html: string): { text: string; image: strin
   return { text: bestText, image: bestImage };
 }
 
-function extractArticleParagraphs(html: string): string {
-  const articleMatch = html.match(/<article\b[\s\S]*?<\/article>/i);
-  const mainMatch = !articleMatch ? html.match(/<main\b[\s\S]*?<\/main>/i) : null;
-  let scope = articleMatch ? articleMatch[0] : mainMatch ? mainMatch[0] : html;
-  scope = scope
-    .replace(/<(?:nav|header|footer|aside|form|script|style)\b[\s\S]*?<\/(?:nav|header|footer|aside|form|script|style)>/gi, " ");
+const ARTICLE_PARA_NOISE_RE =
+  /(?:cookie|privacy\s*policy|terms\s*of\s*use|subscribe|all\s*rights\s*reserved|সর্বস্বত্ব|^(?:আরও\s*(?:পড়ুন|পড়ুন|দেখুন)|read\s*more|related\s*(?:news|stories)|শেয়ার\s*করুন)\b|আরও\s*পড়ুন\s*:|আরও\s*পড়ুন\s*:|আরও\s*দেখুন\s*:|আমাদের\s*(?:সাথে|সঙ্গে)\s*থাকুন|ফলো\s*করুন|নিউজলেটার|কপিরাইট)/i;
+
+function extractParagraphsFromContainer(scopeHtml: string, minShortLen = 20): string {
+  const cleaned = scopeHtml.replace(
+    /<(?:nav|header|footer|aside|form|script|style|noscript|svg|button|select|iframe|figcaption)\b[^>]*>[\s\S]*?<\/(?:nav|header|footer|aside|form|script|style|noscript|svg|button|select|iframe|figcaption)>/gi,
+    " "
+  );
+  const seen = new Set<string>();
   const paragraphs: string[] = [];
-  const pMatches = scope.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/gi);
-  for (const m of pMatches) {
-    const clean = stripHtmlTags(m[1]);
-    if (
-      clean.length >= 30 &&
-      !/cookie|privacy\s*policy|terms\s*of\s*use|subscribe|all\s*rights\s*reserved|সর্বস্বত্ব/i.test(clean)
-    ) {
+  const pushPara = (raw: string) => {
+    const clean = raw.replace(/\s+/g, " ").trim();
+    if (!clean) return;
+    const isSentence = /[।?!.]$/.test(clean) && clean.length >= 12;
+    if (clean.length < minShortLen && !isSentence) return;
+    if (ARTICLE_PARA_NOISE_RE.test(clean)) return;
+    const key = clean.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
       paragraphs.push(clean);
     }
-    if (paragraphs.length >= 30) break;
+  };
+
+  for (const m of cleaned.matchAll(/<(?:p|blockquote|h[2-4])\b[^>]*>([\s\S]*?)<\/(?:p|blockquote|h[2-4])>/gi)) {
+    pushPara(stripHtmlTags(m[1]));
+    if (paragraphs.length >= 60) break;
   }
+
+  const totalLen = paragraphs.reduce((acc, p) => acc + p.length, 0);
+  if (paragraphs.length < 2 && totalLen < 140) {
+    const withoutTitle = cleaned.replace(/<h1\b[^>]*>[\s\S]*?<\/h1>/gi, " ");
+    const lines = stripHtmlTagsPreserveBreaks(withoutTitle)
+      .split(/\n+/)
+      .map((l) => l.trim())
+      .filter((l) => l.length >= Math.max(minShortLen, 24));
+    for (const line of lines) {
+      pushPara(line);
+      if (paragraphs.length >= 60) break;
+    }
+  }
+
   return paragraphs.join("\n\n");
+}
+
+function extractArticleParagraphs(html: string): string {
+  const candidates: Array<{ text: string; boost: number }> = [];
+
+  // 1. Semantic article-body containers (divs/sections common across Bangla portals & WordPress)
+  const semanticRe =
+    /<(div|section)\b[^>]*(?:itemprop=["']articleBody["']|(?:class|id)=["'][^"']*(?:article[-_]?body|article[-_]?content|story[-_]?content|story[-_]?body|story[-_]?details|news[-_]?(?:details|body|content|text|description)|details[-_]?body|post[-_]?content|post[-_]?body|entry[-_]?content|entry[-_]?body|content[-_]?details|td[-_]?post[-_]?content|tdb[-_]?single[-_]?content|single[-_]?(?:post[-_]?)?content)[^"']*["'])[^>]*>/gi;
+  for (const tagName of ["div", "section"] as const) {
+    const tagSpecificRe = new RegExp(
+      semanticRe.source.replace("<(div|section)", `<${tagName}`),
+      "gi"
+    );
+    const blocks = extractBalancedTagBlocks(html, tagSpecificRe, tagName, 8);
+    for (const b of blocks) {
+      const text = extractParagraphsFromContainer(b, 18);
+      if (text.length >= 60) candidates.push({ text, boost: 120 });
+    }
+  }
+
+  // Combine Prothom Alo / modern portal multi-card story-element-text blocks if present
+  const storyElementBlocks = extractBalancedTagBlocks(
+    html,
+    /<div\b[^>]*class=["'][^"']*story-element-text[^"']*["'][^>]*>/gi,
+    "div",
+    40
+  );
+  if (storyElementBlocks.length >= 2) {
+    const combinedText = extractParagraphsFromContainer(storyElementBlocks.join("\n"), 18);
+    if (combinedText.length >= 80) candidates.push({ text: combinedText, boost: 160 });
+  }
+
+  // 2. ALL <article> blocks (avoids picking a sidebar/ticker <article> teaser over the main article)
+  const articleBlocks = extractBalancedTagBlocks(html, /<article\b[^>]*>/gi, "article", 12);
+  for (const b of articleBlocks) {
+    const text = extractParagraphsFromContainer(b, 18);
+    if (text.length >= 60) candidates.push({ text, boost: 100 });
+  }
+
+  // 3. ALL <main> blocks
+  const mainBlocks = extractBalancedTagBlocks(html, /<main\b[^>]*>/gi, "main", 4);
+  for (const b of mainBlocks) {
+    const text = extractParagraphsFromContainer(b, 20);
+    if (text.length >= 60) candidates.push({ text, boost: 60 });
+  }
+
+  // 4. Body fallback only if semantic/article/main blocks did not yield substantial text
+  if (candidates.every((c) => c.text.length < 180)) {
+    const bodyMatch = html.match(/<body\b[^>]*>([\s\S]*?)<\/body>/i);
+    const fallbackText = extractParagraphsFromContainer(bodyMatch ? bodyMatch[1] : html, 34);
+    if (fallbackText.length >= 80) candidates.push({ text: fallbackText, boost: 0 });
+  }
+
+  if (candidates.length === 0) return "";
+  candidates.sort((a, b) => b.text.length + b.boost - (a.text.length + a.boost));
+  return candidates[0].text;
+}
+
+function isBotChallengeHtml(html: string): boolean {
+  const headSample = html.slice(0, 12_000);
+  return (
+    /<title>\s*(?:just a moment|attention required|access denied|checking your browser|security check)/i.test(
+      headSample
+    ) ||
+    /cf-browser-verification|__cf_chl_|enable javascript and cookies to continue/i.test(headSample)
+  );
 }
 
 function resolveUrlMaybe(candidate: string, base: string): string | null {
@@ -803,7 +1105,10 @@ const TRAILING_BRAND_SUFFIX_RE =
   /\s*[|\-–—]\s*(?:Facebook|ফেসবুক|Facebook Watch|Reels?|দৈনিক ফটিকছড়ি প্রবাহ|দৈনিক ফটিকছড়ি প্রবাহ|Dainik Fatickchari Probaho|Fatickchari Probaho|Prothom Alo|প্রথম আলো|Daily Star|The Daily Star|Jugantor|যুগান্তর|Kaler Kantho|কালের কণ্ঠ|Samakal|সমকাল|Ittefaq|ইত্তেফাক|bdnews24(?:\.com)?|Bangla Tribune|Somoy News|Jamuna TV)\s*$/iu;
 
 const NOISE_ONLY_LINE_RE =
-  /^(?:দৈনিক ফটিকছড়ি প্রবাহ|দৈনিক ফটিকছড়ি প্রবাহ|Dainik Fatickchari Probaho|Fatickchari Probaho|Facebook|ফেসবুক|See more\.?|See less\.?|আরও দেখুন\.?|আরও পড়ুন\.?|আরও পড়ুন\.?|বিস্তারিত দেখুন\.?|বিস্তারিত পড়ুন\.?|Follow|ফলো করুন|Like|Comment|Share|Log in|Sign up|Watch more)$/iu;
+  /^(?:দৈনিক ফটিকছড়ি প্রবাহ|দৈনিক ফটিকছড়ি প্রবাহ|Dainik Fatickchari Probaho|Fatickchari Probaho|Facebook|ফেসবুক|See more\.?|See less\.?|আরও দেখুন\.?|আরও পড়ুন\.?|আরও পড়ুন\.?|বিস্তারিত দেখুন\.?|বিস্তারিত পড়ুন\.?|Follow|ফলো করুন|Like|Comment|Share|Send|Copy link|Log in|Sign up|Watch more|Most relevant|Top comments|All reactions:?|Active)$/iu;
+
+const FB_TIMESTAMP_OR_UI_LINE_RE =
+  /^(?:just now|এইমাত্র|yesterday(?:\s+at\s+[\d:]+\s*(?:am|pm)?)?|গতকাল(?:\s+[\d০-৯:]+)?|[\d০-৯]+\s*(?:sec|secs|second|seconds|min|mins|minute|minutes|hr|hrs|hour|hours|day|days|wk|wks|week|weeks|mo|mos|month|months|yr|yrs|year|years)(?:\s+ago)?|[\d০-৯]+\s*(?:সেকেন্ড|মিনিট|ঘণ্টা|ঘন্টা|দিন|সপ্তাহ|মাস|বছর)\s*(?:আগে|পূর্বে)|[\d০-৯]+\s*[smhdwy]|(?:january|february|march|april|may|june|july|august|september|october|november|december)\s+[\d০-৯]{1,2}(?:,\s*[\d০-৯]{4})?(?:\s+at\s+[\d:]+\s*(?:am|pm)?)?|[\d০-৯]{1,2}\s+(?:january|february|march|april|may|june|july|august|september|october|november|december)(?:\s+[\d০-৯]{4})?(?:\s+at\s+[\d:]+\s*(?:am|pm)?)?|[\d.,০-৯]+\s*[KkMmBb]?\s*(?:টি\s*)?(?:ভিউ|দেখেছেন|প্রতিক্রিয়া|প্রতিক্রিয়া|রিঅ্যাক্ট|লাইক|মন্তব্য|কমেন্ট|শেয়ার|শেয়ার|views?|reactions?|likes?|comments?|shares?|plays?)|[\d.,০-৯]+[KkMm]?)$/iu;
 
 const FB_LOGIN_EXACT_RE =
   /^(?:log\s*in(?:\s+or\s+sign\s+up)?(?:\s+to\s+(?:view|facebook))?|log\s*into\s*facebook|facebook|facebook\s*[-–—|]\s*log\s*in.*|video|reels?|watch|error|redirecting\.{0,3}|sorry,?\s*something\s+went\s+wrong\.?|page\s+isn['’]?t\s+available\.?)$/iu;
@@ -910,7 +1215,7 @@ function buildServerSeoTags(title: string, body: string, existingTags: string[])
 function stripNoiseServer(raw: string): string {
   let text = String(raw || "")
     .replace(/\r\n/g, "\n")
-    .replace(/[\u200B-\u200F\uFEFF]/g, "")
+    .replace(/[\u200B\u200E\u200F\uFEFF]/g, "")
     .trim();
 
   for (let i = 0; i < 3; i++) {
@@ -944,6 +1249,7 @@ function stripNoiseServer(raw: string): string {
 
     if (!line) continue;
     if (NOISE_ONLY_LINE_RE.test(line)) continue;
+    if (FB_TIMESTAMP_OR_UI_LINE_RE.test(line)) continue;
     if (/^[|\-–—·•.,:;!?*#\s]+$/u.test(line)) continue;
     cleanLines.push(line);
   }
@@ -1008,9 +1314,11 @@ function cleanImportedServerPayload(
   } else if (extraBodyLines.length > 0) {
     const seen = new Set(paragraphs.map(norm));
     for (const extra of extraBodyLines) {
-      if (!seen.has(norm(extra)) && norm(extra) !== hKey) {
-        paragraphs.push(extra);
-      }
+      const eKey = norm(extra);
+      if (!eKey || eKey === hKey || seen.has(eKey)) continue;
+      if (paragraphs.some((p) => norm(p).includes(eKey))) continue;
+      paragraphs.push(extra);
+      seen.add(eKey);
     }
   }
   if (paragraphs.length > 1 && hKey && norm(paragraphs[0]) === hKey) {
@@ -1067,10 +1375,15 @@ async function fetchAndParseUrl(
     }
 
     const rawHtml = (await response.text()).slice(0, 4_500_000);
+    if (!isFb && isBotChallengeHtml(rawHtml)) {
+      return null;
+    }
+
     const metaCanonical = isFb ? extractCanonicalUrlFromHtml(rawHtml, finalUrl) : null;
     const resolvedCanonical = unwrappedNextUrl || metaCanonical || hopCanonical;
     const metaTags = extractMetaTagsList(rawHtml);
     const jsonLd = extractJsonLdNews(rawHtml);
+    const nextData = isFb ? {} : extractNextDataNews(rawHtml);
     const ogTitle = extractMetaContent(rawHtml, ["og:title", "twitter:title"]);
     const htmlTitleMatch = rawHtml.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
     const fallbackTitle = htmlTitleMatch ? stripHtmlTags(htmlTitleMatch[1]) : "";
@@ -1087,19 +1400,39 @@ async function fetchAndParseUrl(
     const pickClean = (val: string) =>
       isFb && isFacebookBoilerplateText(val) ? "" : val.trim();
 
-    let candidateTitle = pickClean(jsonLd.title || ogTitle || "");
-    if (!candidateTitle) {
+    let candidateTitle = pickClean(jsonLd.title || nextData.title || ogTitle || "");
+    if (!candidateTitle || !stripNoiseServer(candidateTitle)) {
       candidateTitle = pickClean(fallbackTitle);
     }
     if (candidateTitle && !stripNoiseServer(candidateTitle)) {
       candidateTitle = "";
     }
 
-    let candidateBody =
-      pickClean(jsonLd.body || "") ||
-      pickClean(embedded.text || "") ||
-      pickClean(extractedParagraphs || "") ||
-      pickClean(ogDesc || "");
+    // Rank all body candidates by completeness and length so a short JSON-LD teaser never hides full DOM paragraphs
+    const bodyCandidates = [
+      pickClean(embedded.text || ""),
+      pickClean(extractedParagraphs || ""),
+      pickClean(jsonLd.body || ""),
+      pickClean(nextData.body || ""),
+      pickClean(jsonLd.description || ""),
+      pickClean(ogDesc || ""),
+    ].filter(Boolean);
+
+    let candidateBody = "";
+    for (const cand of bodyCandidates) {
+      if (!candidateBody) {
+        candidateBody = cand;
+        continue;
+      }
+      const curTruncated = /(?:\.\.\.|…)\s*$/.test(candidateBody);
+      const nextTruncated = /(?:\.\.\.|…)\s*$/.test(cand);
+      if (
+        (curTruncated && !nextTruncated && cand.length >= 60) ||
+        cand.length > candidateBody.length + 40
+      ) {
+        candidateBody = cand;
+      }
+    }
 
     if (isFb && isFacebookBoilerplateText(candidateTitle)) {
       candidateTitle = "";
@@ -1120,7 +1453,10 @@ async function fetchAndParseUrl(
     const imageUrl =
       isFb && (isLoginRedirect || !hasValidText)
         ? null
-        : resolveUrlMaybe(jsonLd.image || ogImage || embedded.image || linkImg, finalUrl);
+        : resolveUrlMaybe(
+            jsonLd.image || ogImage || embedded.image || nextData.image || linkImg,
+            finalUrl
+          );
 
     return {
       rawTitle: candidateTitle || candidateBody,
@@ -1261,9 +1597,9 @@ function isTruncatedSnippet(text: string): boolean {
   return false;
 }
 
-async function fetchFacebookMicrolinkFallback(urlStr: string): Promise<ExtractedHtmlNews | null> {
+async function fetchMicrolinkFallback(urlStr: string, isFb: boolean): Promise<ExtractedHtmlNews | null> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 3200);
+  const timer = setTimeout(() => controller.abort(), 3500);
   try {
     const resp = await safeFetchWithRedirectCheck(
       `https://api.microlink.io/?url=${encodeURIComponent(urlStr)}`,
@@ -1284,8 +1620,8 @@ async function fetchFacebookMicrolinkFallback(urlStr: string): Promise<Extracted
 
     let title = decodeHtmlEntities(String(data.title || "").trim());
     let desc = decodeHtmlEntities(String(data.description || "").trim());
-    if (isFacebookBoilerplateText(title)) title = "";
-    if (isFacebookBoilerplateText(desc)) desc = "";
+    if (isFb && isFacebookBoilerplateText(title)) title = "";
+    if (isFb && isFacebookBoilerplateText(desc)) desc = "";
 
     if (!title && !desc) return null;
 
@@ -1460,15 +1796,27 @@ export default async function handler(req: VercelReq, res: VercelRes) {
       const cleanBody = isFb && isFacebookBoilerplateText(next.rawBody) ? "" : next.rawBody;
       if (!cleanTitle && !cleanBody) return;
 
-      if (!extracted.rawTitle && cleanTitle) extracted.rawTitle = cleanTitle;
+      if (cleanTitle) {
+        const curCleanTitle = stripNoiseServer(extracted.rawTitle);
+        const nextCleanTitle = stripNoiseServer(cleanTitle);
+        const curTitleLooksWeak =
+          !curCleanTitle ||
+          /(?:\.\.\.|…)\s*$/.test(curCleanTitle) ||
+          curCleanTitle.length > 160;
+        if (!extracted.rawTitle || (curTitleLooksWeak && nextCleanTitle && nextCleanTitle.length <= 160)) {
+          extracted.rawTitle = cleanTitle;
+        }
+      }
       if (!extracted.rawBody && cleanBody) {
         extracted.rawBody = cleanBody;
       } else if (cleanBody) {
+        const curCleanLen = stripNoiseServer(extracted.rawBody).length;
+        const nextCleanLen = stripNoiseServer(cleanBody).length;
         const curTruncated = /(?:\.\.\.|…)\s*$/.test(extracted.rawBody.trim());
         const nextTruncated = /(?:\.\.\.|…)\s*$/.test(cleanBody.trim());
         if (
-          (curTruncated && !nextTruncated && cleanBody.length >= 60) ||
-          cleanBody.length > extracted.rawBody.length + 20
+          (curTruncated && !nextTruncated && nextCleanLen >= 50) ||
+          nextCleanLen > curCleanLen + 20
         ) {
           extracted.rawBody = cleanBody;
         }
@@ -1582,7 +1930,7 @@ export default async function handler(req: VercelReq, res: VercelRes) {
           resolvedCanonicalUrl || extracted.finalUrl || targetUrl.toString()
         );
         const stage3Results = await Promise.allSettled([
-          fetchFacebookMicrolinkFallback(bestTarget),
+          fetchMicrolinkFallback(bestTarget, true),
           fetchAndParseUrl(
             bestTarget,
             {
@@ -1611,17 +1959,62 @@ export default async function handler(req: VercelReq, res: VercelRes) {
         }
       }
     } else {
+      const chromeNonFbHeaders = {
+        "User-Agent":
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+        Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "bn-BD,bn;q=0.9,en;q=0.8",
+        "Sec-Fetch-Dest": "document",
+        "Sec-Fetch-Mode": "navigate",
+        "Sec-Fetch-Site": "cross-site",
+        Referer: "https://www.google.com/",
+      };
       const resNonFb = await fetchAndParseUrl(
         targetUrl.toString(),
-        {
-          "User-Agent": "Mozilla/5.0 (compatible; ProbahoNewsImporter/1.0)",
-          Accept: "text/html,application/xhtml+xml",
-          "Accept-Language": "bn-BD,bn;q=0.9,en;q=0.8",
-        },
+        chromeNonFbHeaders,
         false,
-        5000
+        4500
       );
       mergeExtracted(resNonFb);
+
+      const cleanExtractedBody = stripNoiseServer(extracted.rawBody);
+      const needsMoreDescription =
+        !resNonFb ||
+        !cleanExtractedBody ||
+        cleanExtractedBody.length < 220 ||
+        isTruncatedSnippet(cleanExtractedBody) ||
+        cleanExtractedBody === stripNoiseServer(extracted.rawTitle);
+
+      if (needsMoreDescription) {
+        const fallbackResults = await Promise.allSettled([
+          fetchAndParseUrl(
+            targetUrl.toString(),
+            {
+              "User-Agent": "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)",
+              Accept: "text/html,application/xhtml+xml",
+              "Accept-Language": "bn-BD,bn;q=0.9,en;q=0.8",
+            },
+            false,
+            3500
+          ),
+          fetchAndParseUrl(
+            targetUrl.toString(),
+            {
+              "User-Agent": "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)",
+              Accept: "text/html,application/xhtml+xml",
+              "Accept-Language": "bn-BD,bn;q=0.9,en;q=0.8",
+            },
+            false,
+            3500
+          ),
+          fetchMicrolinkFallback(targetUrl.toString(), false),
+        ]);
+        for (const r of fallbackResults) {
+          if (r.status === "fulfilled" && r.value) {
+            mergeExtracted(r.value);
+          }
+        }
+      }
     }
 
     if (
@@ -1661,7 +2054,8 @@ export default async function handler(req: VercelReq, res: VercelRes) {
       ? await fetchImageAsDataUrl(extracted.imageUrl, isFb)
       : null;
 
-    const bodyTruncated = isFb && /(?:\.\.\.|…)\s*$/.test(extracted.rawBody.trim());
+    const bodyTruncated = /(?:\.\.\.|…)\s*$/.test(cleaned.body.trim()) ||
+      /(?:\.\.\.|…)\s*$/.test(extracted.rawBody.trim());
 
     res.setHeader("Cache-Control", "no-store");
     res.status(200).json({
