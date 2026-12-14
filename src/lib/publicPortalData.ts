@@ -1,4 +1,13 @@
 import { supabase } from "./supabaseClient";
+import {
+  ArticlePermalinkTarget,
+  buildArticlePermalinkPath,
+  extractArticleIdFromInput,
+  isCanonicalUuid,
+  safeDecodeUriSegment,
+} from "./articlePermalink";
+export type { ArticlePermalinkTarget } from "./articlePermalink";
+export { extractArticleIdFromInput, safeDecodeUriSegment } from "./articlePermalink";
 
 export const PORTAL_CATEGORIES = [
   "ফটিকছড়ি",
@@ -232,9 +241,7 @@ export function getExcerpt(body: string, maxLength = 135): string {
 }
 
 export function isValidUuid(value?: string | number | null): boolean {
-  const s = String(value ?? "").trim();
-  if (!s) return false;
-  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
+  return isCanonicalUuid(value);
 }
 
 export function isValidArticleId(value?: string | number | null): boolean {
@@ -243,67 +250,6 @@ export function isValidArticleId(value?: string | number | null): boolean {
   if (isValidUuid(s)) return true;
   if (/^\d{1,20}$/.test(s)) return true;
   return /^[a-zA-Z0-9_-]{1,128}$/.test(s);
-}
-
-export function safeDecodeUriSegment(raw: string): string {
-  try {
-    return decodeURIComponent(raw);
-  } catch {
-    return raw;
-  }
-}
-
-export function extractArticleIdFromInput(raw?: string | number | null): string | null {
-  const input = String(raw ?? "").trim();
-  if (!input) return null;
-
-  // Handle full URLs or query-string permalinks (?id=..., ?p=..., ?news=...)
-  let pathCandidate = input;
-  if (/^https?:\/\//i.test(input) || input.startsWith("/") || input.includes("?")) {
-    try {
-      const parsed = new URL(input, "https://localhost");
-      const queryId =
-        parsed.searchParams.get("id") ||
-        parsed.searchParams.get("p") ||
-        parsed.searchParams.get("news");
-      if (queryId && queryId.trim()) {
-        pathCandidate = queryId.trim();
-      } else {
-        pathCandidate = parsed.pathname;
-      }
-    } catch {
-      pathCandidate = input.split(/[?#]/)[0];
-    }
-  } else {
-    pathCandidate = input.split(/[?#]/)[0];
-  }
-
-  const decoded = safeDecodeUriSegment(pathCandidate)
-    .replace(/\.html?$/i, "")
-    .replace(/\/+$/, "")
-    .trim();
-
-  if (!decoded) return null;
-
-  const uuidMatch = decoded.match(
-    /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i
-  );
-  if (uuidMatch) {
-    return uuidMatch[0].toLowerCase();
-  }
-
-  const segments = decoded.split("/").filter(Boolean);
-  if (segments.length === 0) return null;
-
-  const routeIdx = segments.findIndex(
-    (seg) => seg.toLowerCase() === "news" || seg.toLowerCase() === "article"
-  );
-  if (routeIdx >= 0 && routeIdx + 1 < segments.length) {
-    return segments[routeIdx + 1];
-  }
-
-  // For relative "[id]/[...slug]" inputs like "9/headline-slug", segments[0] is the ID
-  return segments[0];
 }
 
 export const DEFAULT_PRODUCTION_SITE_URL = "https://probaho-news.vercel.app";
@@ -372,18 +318,18 @@ export function getCanonicalSiteUrl(siteUrlOverride?: string | null): string {
   return DEFAULT_PRODUCTION_SITE_URL;
 }
 
-export function getArticlePermalinkPath(id: string | number): string {
-  const rawId = String(id ?? "").trim();
-  const cleanId = extractArticleIdFromInput(rawId) || rawId;
-  return `/news/${encodeURIComponent(cleanId)}`;
+export function getArticlePermalinkPath(
+  articleOrId: string | number | ArticlePermalinkTarget
+): string {
+  return buildArticlePermalinkPath(articleOrId);
 }
 
 export function getArticleCanonicalUrl(
-  id: string | number,
+  articleOrId: string | number | ArticlePermalinkTarget,
   siteUrlOverride?: string | null
 ): string {
   const origin = getCanonicalSiteUrl(siteUrlOverride);
-  return `${origin}${getArticlePermalinkPath(id)}`;
+  return `${origin}${getArticlePermalinkPath(articleOrId)}`;
 }
 
 export function serializeJsonLd(data: unknown): string {

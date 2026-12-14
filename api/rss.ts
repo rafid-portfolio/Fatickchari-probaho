@@ -1,3 +1,5 @@
+import { buildArticlePermalinkPath } from "../src/lib/articlePermalink";
+
 interface VercelReq {
   url?: string;
   headers?: Record<string, string | string[] | undefined>;
@@ -130,7 +132,7 @@ export default async function handler(_req: VercelReq, res: VercelRes) {
   }
 
   const items = articles.map((a) => {
-    const link = `${siteOrigin}/news/${encodeURIComponent(a.id)}`;
+    const link = `${siteOrigin}${buildArticlePermalinkPath(a)}`;
     const pubDate = new Date(a.published_at || a.created_at || Date.now()).toUTCString();
     const cleanBody = a.body.replace(/\s+/g, " ").trim();
     const desc = cleanBody.length > 220 ? `${cleanBody.slice(0, 220).trim()}...` : cleanBody;

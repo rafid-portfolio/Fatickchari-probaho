@@ -1,9 +1,10 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import "../../styles/public-portal.css";
 import {
   ArticleLookupStatus,
   DEFAULT_SETTINGS,
   extractArticleIdFromInput,
+  getArticlePermalinkPath,
   getCanonicalSiteUrl,
   getDhakaTodayIso,
   loadPublicPortalSnapshot,
@@ -60,6 +61,7 @@ export const PublicPortalRouter: React.FC = () => {
     Boolean(parseBrowserLocation().articleId)
   );
   const [retryCounter, setRetryCounter] = useState(0);
+  const loadedArticleIdRef = useRef<string | null>(null);
 
   const refreshSnapshot = useCallback(async () => {
     const next = await loadPublicPortalSnapshot();
@@ -92,6 +94,7 @@ export const PublicPortalRouter: React.FC = () => {
     }
 
     if (!loc.articleId) {
+      loadedArticleIdRef.current = null;
       setDetailArticle(null);
       setDetailStatus("found");
       setDetailLoading(false);
@@ -151,6 +154,7 @@ export const PublicPortalRouter: React.FC = () => {
       (a) => String(a.id) === String(loc.articleId)
     );
     if (fromSnapshot) {
+      loadedArticleIdRef.current = String(fromSnapshot.id);
       setDetailArticle(fromSnapshot);
       setDetailStatus("found");
       setDetailLoading(false);
@@ -158,17 +162,15 @@ export const PublicPortalRouter: React.FC = () => {
     }
 
     let cancelled = false;
-    setDetailArticle((prev) =>
-      prev && String(prev.id) === String(loc.articleId) ? prev : null
-    );
-    setDetailLoading((prevLoading) =>
-      detailArticle && String(detailArticle.id) === String(loc.articleId)
-        ? prevLoading
-        : true
-    );
+    const isSameLoaded = loadedArticleIdRef.current === String(loc.articleId);
+    if (!isSameLoaded) {
+      setDetailArticle(null);
+      setDetailLoading(true);
+    }
     loadSinglePublicArticleDetailed(loc.articleId)
       .then((res) => {
         if (!cancelled) {
+          loadedArticleIdRef.current = res.article ? String(res.article.id) : null;
           setDetailArticle(res.article);
           setDetailStatus(res.status);
           setDetailLoading(false);
@@ -176,6 +178,7 @@ export const PublicPortalRouter: React.FC = () => {
       })
       .catch(() => {
         if (!cancelled) {
+          loadedArticleIdRef.current = null;
           setDetailArticle(null);
           setDetailStatus("db_error");
           setDetailLoading(false);
@@ -184,7 +187,20 @@ export const PublicPortalRouter: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [loc.articleId, loc.pathname, loc.category, snapshot, retryCounter]);
+  }, [loc.articleId, loc.pathname, loc.category, loc.query, snapshot, retryCounter]);
+
+  useEffect(() => {
+    if (!loc.articleId || !detailArticle) return;
+    const canonicalPath = getArticlePermalinkPath(detailArticle);
+    if (canonicalPath && window.location.pathname !== canonicalPath) {
+      window.history.replaceState({}, "", canonicalPath);
+      setLoc((prev) =>
+        prev.pathname === canonicalPath && prev.fullPath === canonicalPath
+          ? prev
+          : { ...prev, pathname: canonicalPath, fullPath: canonicalPath }
+      );
+    }
+  }, [loc.articleId, detailArticle]);
 
   const navigate = useCallback((href: string) => {
     if (href.startsWith("mailto:") || href.startsWith("tel:")) {

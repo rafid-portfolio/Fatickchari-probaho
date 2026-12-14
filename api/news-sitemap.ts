@@ -1,3 +1,5 @@
+import { buildArticlePermalinkPath } from "../src/lib/articlePermalink";
+
 interface VercelReq {
   url?: string;
   headers?: Record<string, string | string[] | undefined>;
@@ -45,7 +47,13 @@ export default async function handler(_req: VercelReq, res: VercelRes) {
     normalizeOrigin(getEnv("VITE_SITE_URL") || getEnv("NEXT_PUBLIC_SITE_URL")) ||
     DEFAULT_SITE_URL;
 
-  let articles: Array<{ id: string; title: string; published_at?: string | null; created_at: string }> = [];
+  let articles: Array<{
+    id: string;
+    title: string;
+    category?: string;
+    published_at?: string | null;
+    created_at: string;
+  }> = [];
 
   if (sbUrl && sbKey) {
     const controller = new AbortController();
@@ -55,7 +63,7 @@ export default async function handler(_req: VercelReq, res: VercelRes) {
       const cutoffIso = new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString();
       const [recentRes, setRes] = await Promise.all([
         fetch(
-          `${sbUrl}/rest/v1/articles?select=id,title,published_at,created_at&status=eq.published&created_at=gte.${encodeURIComponent(cutoffIso)}&order=created_at.desc&limit=500`,
+          `${sbUrl}/rest/v1/articles?select=id,title,category,published_at,created_at&status=eq.published&created_at=gte.${encodeURIComponent(cutoffIso)}&order=created_at.desc&limit=500`,
           { headers, signal: controller.signal }
         ),
         fetch(`${sbUrl}/rest/v1/settings?select=*&limit=20`, {
@@ -79,6 +87,7 @@ export default async function handler(_req: VercelReq, res: VercelRes) {
       let loadedRows: Array<{
         id: string | number;
         title: string;
+        category?: string;
         published_at?: string | null;
         created_at: string;
       }> = [];
@@ -92,7 +101,7 @@ export default async function handler(_req: VercelReq, res: VercelRes) {
 
       if (loadedRows.length === 0) {
         const fallbackRes = await fetch(
-          `${sbUrl}/rest/v1/articles?select=id,title,published_at,created_at&status=eq.published&order=created_at.desc&limit=50`,
+          `${sbUrl}/rest/v1/articles?select=id,title,category,published_at,created_at&status=eq.published&order=created_at.desc&limit=50`,
           { headers, signal: controller.signal }
         );
         if (fallbackRes.ok) {
@@ -106,6 +115,7 @@ export default async function handler(_req: VercelReq, res: VercelRes) {
         .map((r) => ({
           id: String(r.id),
           title: String(r.title),
+          category: r.category,
           published_at: r.published_at,
           created_at: r.created_at,
         }));
@@ -117,7 +127,7 @@ export default async function handler(_req: VercelReq, res: VercelRes) {
   }
 
   const entries = articles.map((a) => {
-    const loc = `${siteOrigin}/news/${encodeURIComponent(a.id)}`;
+    const loc = `${siteOrigin}${buildArticlePermalinkPath(a)}`;
     const pubIso = new Date(a.published_at || a.created_at || Date.now()).toISOString();
     return [
       "  <url>",

@@ -12,15 +12,38 @@ import {
 } from "./server/auth";
 import { loadDatabase, saveDatabase } from "./server/db";
 import { clampString, extractYoutubeEmbedUrl, sanitizeExternalUrl } from "./server/sanitize";
-// ZIP_EXPORT_BLOCK_START
-import { buildAdminZipBuffer, buildWebsiteZipBuffer } from "./server/zipExport";
-// ZIP_EXPORT_BLOCK_END
-import importNewsHandler from "./api/import-news";
+import { buildArticlePermalinkPath, extractArticleIdFromInput } from "./src/lib/articlePermalink";
 import { AdPlacement, Advertisement, NewsArticle, OpinionItem, PhotoGalleryItem } from "./src/types/portal";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const PORT = Number(process.env.PORT || 3000);
+
+function resolveServerPort(): number {
+  const argv = process.argv.slice(2);
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === "--port" && argv[i + 1]) {
+      const parsed = Number(argv[i + 1]);
+      if (Number.isInteger(parsed) && parsed > 0) return parsed;
+    } else if (arg.startsWith("--port=")) {
+      const parsed = Number(arg.slice("--port=".length));
+      if (Number.isInteger(parsed) && parsed > 0) return parsed;
+    }
+  }
+  const envPort = Number(process.env.PORT || 0);
+  const nginxPort = Number(process.env.NGINX_PORT || 0);
+  if (
+    process.env.NODE_ENV !== "production" &&
+    envPort > 0 &&
+    nginxPort > 0 &&
+    envPort === nginxPort
+  ) {
+    return Number(process.env.DEFAULT_APP_PORT || 3000);
+  }
+  return envPort > 0 ? envPort : Number(process.env.DEFAULT_APP_PORT || 3000);
+}
+
+const PORT = resolveServerPort();
 
 const VALID_PLACEMENTS: AdPlacement[] = [
   "top_banner",
@@ -72,10 +95,12 @@ async function startServer() {
   app.use(express.json({ limit: "25mb" }));
 
   app.use((_req, res, next) => {
-    res.setHeader("X-Frame-Options", "SAMEORIGIN");
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
-    res.setHeader("Strict-Transport-Security", "max-age=63072000; includeSubDomains; preload");
+    if (process.env.NODE_ENV === "production") {
+      res.setHeader("X-Frame-Options", "SAMEORIGIN");
+      res.setHeader("Strict-Transport-Security", "max-age=63072000; includeSubDomains; preload");
+    }
     return next();
   });
 
@@ -523,6 +548,7 @@ async function startServer() {
   app.get("/api/admin/export/website-zip", requireAdmin, async (_req, res) => {
     try {
       const db = loadDatabase();
+      const { buildWebsiteZipBuffer } = await import("./server/zipExport");
       const buffer = await buildWebsiteZipBuffer(db);
       res.setHeader("Content-Type", "application/zip");
       res.setHeader(
@@ -538,6 +564,7 @@ async function startServer() {
 
   app.get("/api/admin/export/admin-zip", requireAdmin, async (_req, res) => {
     try {
+      const { buildAdminZipBuffer } = await import("./server/zipExport");
       const buffer = await buildAdminZipBuffer();
       res.setHeader("Content-Type", "application/zip");
       res.setHeader(
@@ -554,6 +581,7 @@ async function startServer() {
   // Direct template package downloads for deploying standalone Next.js Website & Admin PWA (admin-only)
   app.get("/api/download/admin-panel.zip", requireAdmin, async (_req, res) => {
     try {
+      const { buildAdminZipBuffer } = await import("./server/zipExport");
       const buffer = await buildAdminZipBuffer();
       res.setHeader("Content-Type", "application/zip");
       res.setHeader(
@@ -570,6 +598,7 @@ async function startServer() {
 
   app.get("/api/download/website.zip", requireAdmin, async (_req, res) => {
     try {
+      const { buildWebsiteZipBuffer } = await import("./server/zipExport");
       const buffer = await buildWebsiteZipBuffer();
       res.setHeader("Content-Type", "application/zip");
       res.setHeader(
@@ -586,6 +615,7 @@ async function startServer() {
   // ZIP_EXPORT_BLOCK_END
 
   app.post("/api/import-news", async (req, res) => {
+    const { default: importNewsHandler } = await import("./api/import-news");
     await importNewsHandler(req, res as unknown as Parameters<typeof importNewsHandler>[1]);
   });
 
@@ -676,7 +706,7 @@ async function startServer() {
       `  <url>\n    <loc>${escapeXml(siteOrigin)}/</loc>\n    <lastmod>${nowIso}</lastmod>\n    <changefreq>always</changefreq>\n    <priority>1.0</priority>\n  </url>`,
       `  <url>\n    <loc>${escapeXml(siteOrigin)}/epaper</loc>\n    <lastmod>${nowIso}</lastmod>\n    <changefreq>daily</changefreq>\n    <priority>0.8</priority>\n  </url>`,
       ...articles.map((a) => {
-        const loc = `${siteOrigin}/news/${encodeURIComponent(a.id)}`;
+        const loc = `${siteOrigin}${buildArticlePermalinkPath(a)}`;
         const lastMod = new Date(a.updated_at || a.created_at || Date.now()).toISOString();
         return `  <url>\n    <loc>${escapeXml(loc)}</loc>\n    <lastmod>${lastMod}</lastmod>\n    <changefreq>weekly</changefreq>\n    <priority>0.9</priority>\n  </url>`;
       }),
@@ -697,7 +727,7 @@ async function startServer() {
     });
     const list = recent.length > 0 ? recent : all.slice(0, 50);
     const entries = list.map((a) => {
-      const loc = `${siteOrigin}/news/${encodeURIComponent(a.id)}`;
+      const loc = `${siteOrigin}${buildArticlePermalinkPath(a)}`;
       const pubIso = new Date(a.published_at || a.created_at).toISOString();
       return [
         "  <url>",
@@ -723,7 +753,7 @@ async function startServer() {
     const siteOrigin = getSiteOriginForFeed();
     const articles = await fetchPublishedArticlesForSeo(100);
     const items = articles.map((a) => {
-      const link = `${siteOrigin}/news/${encodeURIComponent(a.id)}`;
+      const link = `${siteOrigin}${buildArticlePermalinkPath(a)}`;
       const pubDate = new Date(a.published_at || a.created_at).toUTCString();
       const desc = a.body.replace(/\s+/g, " ").trim().slice(0, 220);
       return [
@@ -758,7 +788,10 @@ async function startServer() {
   if (process.env.NODE_ENV !== "production") {
     const { createServer: createViteServer } = await import("vite");
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        ...(process.env.DISABLE_HMR === "true" ? { hmr: false, ws: false } : {}),
+      },
       appType: "spa",
     });
     app.use(vite.middlewares);
@@ -777,25 +810,7 @@ async function startServer() {
     app.get(["/news/*", "/article/*"], async (req, res) => {
       try {
         let html = fs.readFileSync(indexHtmlPath, "utf8");
-        const pathWithoutExt = decodeURIComponent(req.path)
-          .replace(/\.html?$/i, "")
-          .replace(/\/+$/, "");
-        const uuidMatch = pathWithoutExt.match(
-          /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i
-        );
-        const pathSegments = pathWithoutExt.split("/").filter(Boolean);
-        const routeIdx = pathSegments.findIndex(
-          (seg) => seg.toLowerCase() === "news" || seg.toLowerCase() === "article"
-        );
-        const rawSegmentId =
-          routeIdx >= 0 && routeIdx + 1 < pathSegments.length
-            ? pathSegments[routeIdx + 1]
-            : null;
-        const articleId = uuidMatch
-          ? uuidMatch[0].toLowerCase()
-          : rawSegmentId && (/^\d{1,20}$/.test(rawSegmentId) || /^[a-zA-Z0-9_-]{1,128}$/.test(rawSegmentId))
-          ? rawSegmentId
-          : null;
+        const articleId = extractArticleIdFromInput(req.path);
 
         const sbUrl = (process.env.VITE_SUPABASE_URL || "").trim().replace(/\/+$/, "");
         const sbKey = (process.env.VITE_SUPABASE_ANON_KEY || "").trim();
@@ -872,7 +887,11 @@ async function startServer() {
                   ])
                 );
 
-                const canonicalUrl = `${siteOrigin}/news/${encodeURIComponent(articleId)}`;
+                const canonicalUrl = `${siteOrigin}${buildArticlePermalinkPath({
+                  id: String(article.id ?? articleId),
+                  title: article.title,
+                  category: article.category,
+                })}`;
                 const titleEsc = escapeHtmlAttr(`${article.title} — দৈনিক ফটিকছড়ি প্রবাহ`);
                 const ogTitleEsc = escapeHtmlAttr(article.title);
                 const descEsc = escapeHtmlAttr(

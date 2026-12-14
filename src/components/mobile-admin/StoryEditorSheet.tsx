@@ -107,7 +107,9 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
 
     setImportFeedback(null);
 
-    if (!isSingleHttpUrl(raw)) {
+    let importUrl: string | null = isSingleHttpUrl(raw) ? raw : null;
+
+    if (!importUrl) {
       if (isSystemImportNotice(raw)) {
         setSmartInput("");
         setImportFeedback({
@@ -129,57 +131,67 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
       }
 
       const parsed = parsePastedNewsText(raw, categoryOptions);
-      if (parsed.title) setTitle(parsed.title);
-      if (parsed.body) setBody(parsed.body);
-      if (parsed.tags) setTagsInput(parsed.tags);
-      if (parsed.categoryHint) setCategory(parsed.categoryHint);
+      const nonUrlText = raw
+        .replace(/https?:\/\/[^\s<>()]+/gi, "")
+        .replace(/#[\p{L}\p{M}\p{N}_]{1,60}/gu, "")
+        .trim();
 
-      // If pasted text also includes a non-Facebook news link, try fetching cover photo silently
-      if (parsed.firstUrl && !isFacebookUrl(parsed.firstUrl) && !imageUrl) {
-        try {
-          const sess = supabase ? (await supabase.auth.getSession()).data.session : null;
-          const reqHeaders: Record<string, string> = { "Content-Type": "application/json" };
-          if (sess?.access_token) {
-            reqHeaders.Authorization = `Bearer ${sess.access_token}`;
-          }
-          const resp = await fetch("/api/import-news", {
-            method: "POST",
-            headers: reqHeaders,
-            body: JSON.stringify({ url: parsed.firstUrl }),
-          });
-          if (resp.ok) {
-            const data = (await resp.json()) as {
-              ok?: boolean;
-              image_url?: string | null;
-              image_data_url?: string | null;
-            };
-            if (data.ok && (data.image_data_url || data.image_url)) {
-              importedRemoteImgRef.current = data.image_url || null;
-              if (data.image_data_url) {
-                setImageUrl(data.image_data_url);
-                void uploadDataUrlToStorage(data.image_data_url).then((storedUrl) => {
-                  if (storedUrl) {
-                    setImageUrl((curr) =>
-                      curr && curr.startsWith("data:image/") ? storedUrl : curr
-                    );
-                  }
-                });
-              } else if (data.image_url) {
-                setImageUrl(data.image_url);
+      // If pasted content is primarily a link with a short share prefix/label (e.g., "দেখুন https://..."), run full URL import
+      if (parsed.firstUrl && nonUrlText.length < 45) {
+        importUrl = parsed.firstUrl;
+      } else {
+        if (parsed.title) setTitle(parsed.title);
+        if (parsed.body) setBody(parsed.body);
+        if (parsed.tags) setTagsInput(parsed.tags);
+        if (parsed.categoryHint) setCategory(parsed.categoryHint);
+
+        // If pasted text also includes a non-Facebook news link, try fetching cover photo silently
+        if (parsed.firstUrl && !isFacebookUrl(parsed.firstUrl) && !imageUrl) {
+          try {
+            const sess = supabase ? (await supabase.auth.getSession()).data.session : null;
+            const reqHeaders: Record<string, string> = { "Content-Type": "application/json" };
+            if (sess?.access_token) {
+              reqHeaders.Authorization = `Bearer ${sess.access_token}`;
+            }
+            const resp = await fetch("/api/import-news", {
+              method: "POST",
+              headers: reqHeaders,
+              body: JSON.stringify({ url: parsed.firstUrl }),
+            });
+            if (resp.ok) {
+              const data = (await resp.json()) as {
+                ok?: boolean;
+                image_url?: string | null;
+                image_data_url?: string | null;
+              };
+              if (data.ok && (data.image_data_url || data.image_url)) {
+                importedRemoteImgRef.current = data.image_url || null;
+                if (data.image_data_url) {
+                  setImageUrl(data.image_data_url);
+                  void uploadDataUrlToStorage(data.image_data_url).then((storedUrl) => {
+                    if (storedUrl) {
+                      setImageUrl((curr) =>
+                        curr && curr.startsWith("data:image/") ? storedUrl : curr
+                      );
+                    }
+                  });
+                } else if (data.image_url) {
+                  setImageUrl(data.image_url);
+                }
               }
             }
+          } catch {
+            // Ignore silent image enrichment failure
           }
-        } catch {
-          // Ignore silent image enrichment failure
         }
-      }
 
-      setImportFeedback({
-        ok: true,
-        text: "পোস্টের লেখা গুছিয়ে শিরোনাম, খবর ও হ্যাশট্যাগ অটো বসানো হয়েছে! ছবি যাচাই করে প্রকাশ করুন।",
-      });
-      onToast("শিরোনাম, খবর ও হ্যাশট্যাগ অটো বসানো হয়েছে");
-      return;
+        setImportFeedback({
+          ok: true,
+          text: "পোস্টের লেখা গুছিয়ে শিরোনাম, বিস্তারিত খবর ও Google SEO হ্যাশট্যাগ অটো বসানো হয়েছে! ছবি যাচাই করে প্রকাশ করুন।",
+        });
+        onToast("শিরোনাম, খবর ও SEO হ্যাশট্যাগ অটো বসানো হয়েছে");
+        return;
+      }
     }
 
     setImportingNews(true);
@@ -192,7 +204,7 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
       const resp = await fetch("/api/import-news", {
         method: "POST",
         headers: reqHeaders,
-        body: JSON.stringify({ url: raw }),
+        body: JSON.stringify({ url: importUrl }),
       });
 
       const data = (await resp.json()) as {
@@ -252,25 +264,22 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
         setImageUrl(data.image_url);
       }
 
-      const mergedTags = formatHashtagsString([
-        ...parseHashtagTokens(data.tags),
-        ...parseHashtagTokens(cleaned.tags),
-      ]);
-      if (mergedTags) {
-        setTagsInput(mergedTags);
-      } else {
-        setTagsInput(
-          suggestSeoHashtags({
-            title: cleaned.title || data.title,
-            body: cleaned.body || data.body,
-            category: cleaned.categoryHint || category,
-          })
-        );
+      const finalSeoTags = suggestSeoHashtags({
+        title: cleaned.title || data.title,
+        body: cleaned.body || data.body,
+        category: cleaned.categoryHint || category,
+        existingTags: formatHashtagsString([
+          ...parseHashtagTokens(data.tags),
+          ...parseHashtagTokens(cleaned.tags),
+        ]),
+      });
+      if (finalSeoTags) {
+        setTagsInput(finalSeoTags);
       }
 
       const catHint =
         cleaned.categoryHint ||
-        detectCategoryFromText(`${cleaned.title}\n${cleaned.body}\n${mergedTags}`, categoryOptions);
+        detectCategoryFromText(`${cleaned.title}\n${cleaned.body}\n${finalSeoTags}`, categoryOptions);
       if (catHint) setCategory(catHint);
 
       const bodyTruncated = Boolean(data.body_truncated);
@@ -349,8 +358,12 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
     }
   };
 
-  const handleCopyPermalink = async (targetArticle: { id: string | number; title: string }) => {
-    const permalink = buildArticlePermalink(targetArticle.id, siteUrl);
+  const handleCopyPermalink = async (targetArticle: {
+    id: string | number;
+    title: string;
+    category?: string;
+  }) => {
+    const permalink = buildArticlePermalink(targetArticle, siteUrl);
     const ok = await copyTextToClipboard(permalink);
     if (ok) {
       setLinkCopied(true);
@@ -361,7 +374,11 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
     }
   };
 
-  const handleNativeShare = async (targetArticle: { id: string | number; title: string }) => {
+  const handleNativeShare = async (targetArticle: {
+    id: string | number;
+    title: string;
+    category?: string;
+  }) => {
     const res = await shareArticleWithOneClick(targetArticle, siteUrl);
     if (res === "copied") {
       setLinkCopied(true);
@@ -534,7 +551,7 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
   const isEditingPublished = article?.status === "published";
 
   const renderQuickShareBlock = (target: AdminArticle) => {
-    const permalink = buildArticlePermalink(target.id, siteUrl);
+    const permalink = buildArticlePermalink(target, siteUrl);
     const encodedUrl = encodeURIComponent(permalink);
     const encodedTitle = encodeURIComponent(target.title);
     const canNativeShare = typeof navigator !== "undefined" && typeof navigator.share === "function";

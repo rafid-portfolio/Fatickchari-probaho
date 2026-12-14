@@ -2,6 +2,7 @@ import React, { useMemo, useState } from "react";
 import {
   formatDhakaDisplayDate,
   formatRelativeBanglaTime,
+  getArticlePermalinkPath,
   getDhakaDateKey,
   getDhakaTodayIso,
   getExcerpt,
@@ -196,50 +197,46 @@ export const EPaperPageView: React.FC<EPaperPageViewProps> = ({
         ) : (
           <>
             {/* Lead Story */}
-            {lead && (
-              <article className="fp-ep-lead">
-                <a
-                  href={`/news/${encodeURIComponent(lead.id)}`}
-                  onClick={(e) => handleLink(e, `/news/${encodeURIComponent(lead.id)}`)}
-                  className="fp-photo-box fp-ratio-16-10"
-                >
-                  <PortalPhoto src={lead.image_url} alt={lead.title} />
-                </a>
+            {lead && (() => {
+              const leadHref = getArticlePermalinkPath(lead);
+              return (
+                <article className="fp-ep-lead">
+                  <a
+                    href={leadHref}
+                    onClick={(e) => handleLink(e, leadHref)}
+                    className="fp-photo-box fp-ratio-16-10"
+                  >
+                    <PortalPhoto src={lead.image_url} alt={lead.title} />
+                  </a>
 
-                <div>
-                  <span className="fp-ep-item-cat">{lead.category}</span>
-                  <h2 className="fp-ep-lead-title">
-                    <a
-                      href={`/news/${encodeURIComponent(lead.id)}`}
-                      onClick={(e) =>
-                        handleLink(e, `/news/${encodeURIComponent(lead.id)}`)
-                      }
-                    >
-                      {lead.title}
-                    </a>
-                  </h2>
-                  <p className="fp-ep-item-body">{getExcerpt(lead.body, 360)}</p>
-                  <div className="fp-ep-item-meta">
-                    <span>{formatRelativeBanglaTime(lead.created_at)}</span>
-                    <a
-                      href={`/news/${encodeURIComponent(lead.id)}`}
-                      onClick={(e) =>
-                        handleLink(e, `/news/${encodeURIComponent(lead.id)}`)
-                      }
-                      className="fp-ep-read-more fp-no-print"
-                    >
-                      বিস্তারিত পড়ুন →
-                    </a>
+                  <div>
+                    <span className="fp-ep-item-cat">{lead.category}</span>
+                    <h2 className="fp-ep-lead-title">
+                      <a href={leadHref} onClick={(e) => handleLink(e, leadHref)}>
+                        {lead.title}
+                      </a>
+                    </h2>
+                    <p className="fp-ep-item-body">{getExcerpt(lead.body, 360)}</p>
+                    <div className="fp-ep-item-meta">
+                      <span>{formatRelativeBanglaTime(lead.created_at)}</span>
+                      <a
+                        href={leadHref}
+                        onClick={(e) => handleLink(e, leadHref)}
+                        className="fp-ep-read-more fp-no-print"
+                      >
+                        বিস্তারিত পড়ুন →
+                      </a>
+                    </div>
                   </div>
-                </div>
-              </article>
-            )}
+                </article>
+              );
+            })()}
 
             {/* Secondary 3-Column Visual Strip */}
             {highlights.length > 0 && (
               <div className="fp-ep-highlights">
                 {highlights.map((item) => {
-                  const href = `/news/${encodeURIComponent(item.id)}`;
+                  const href = getArticlePermalinkPath(item);
                   return (
                     <article key={item.id} className="fp-ep-highlight-card">
                       <a
@@ -269,7 +266,7 @@ export const EPaperPageView: React.FC<EPaperPageViewProps> = ({
             {rest.length > 0 && (
               <div className="fp-ep-columns">
                 {rest.map((item) => {
-                  const href = `/news/${encodeURIComponent(item.id)}`;
+                  const href = getArticlePermalinkPath(item);
                   return (
                     <article key={item.id} className="fp-ep-item">
                       <span className="fp-ep-item-cat">{item.category}</span>

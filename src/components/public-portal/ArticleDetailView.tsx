@@ -55,7 +55,7 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
 
     const resolvedSiteUrl = getCanonicalSiteUrl(siteUrl);
     const excerpt = article.body.replace(/\s+/g, " ").trim().slice(0, 155);
-    const canonicalUrl = getArticleCanonicalUrl(article.id, siteUrl);
+    const canonicalUrl = getArticleCanonicalUrl(article, siteUrl);
     const absImage =
       toAbsolutePublicUrl(article.image_url, siteUrl) || `${resolvedSiteUrl}/logo.png`;
     const publishedIso = article.published_at || article.created_at;
@@ -247,8 +247,10 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
           </a>
         </p>
         <p className="fp-article-meta">
-          {formatDhakaDisplayDate(getDhakaDateKey(article.created_at))} ·{" "}
-          {formatRelativeBanglaTime(article.created_at)}
+          {formatDhakaDisplayDate(
+            getDhakaDateKey(article.published_at || article.created_at)
+          )}{" "}
+          · {formatRelativeBanglaTime(article.published_at || article.created_at)}
         </p>
       </div>
 
@@ -314,6 +316,7 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
         <ArticleShareBar
           title={article.title}
           articleId={article.id}
+          category={article.category}
           siteUrl={siteUrl}
         />
       </div>
@@ -326,8 +329,8 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
         <nav className="fp-prev-next" aria-label="পূর্ববর্তী ও পরবর্তী সংবাদ">
           {prevArticle ? (
             <a
-              href={getArticlePermalinkPath(prevArticle.id)}
-              onClick={(e) => handleLink(e, getArticlePermalinkPath(prevArticle.id))}
+              href={getArticlePermalinkPath(prevArticle)}
+              onClick={(e) => handleLink(e, getArticlePermalinkPath(prevArticle))}
               className="fp-prev-next-item"
             >
               <span className="fp-prev-next-label">‹ পূর্ববর্তী সংবাদ</span>
@@ -339,8 +342,8 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
 
           {nextArticle ? (
             <a
-              href={getArticlePermalinkPath(nextArticle.id)}
-              onClick={(e) => handleLink(e, getArticlePermalinkPath(nextArticle.id))}
+              href={getArticlePermalinkPath(nextArticle)}
+              onClick={(e) => handleLink(e, getArticlePermalinkPath(nextArticle))}
               className="fp-prev-next-item fp-prev-next-item--right"
             >
               <span className="fp-prev-next-label">পরবর্তী সংবাদ ›</span>
@@ -362,7 +365,7 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
           </h2>
           <div className="fp-grid-4">
             {readMoreArticles.map((item) => {
-              const href = getArticlePermalinkPath(item.id);
+              const href = getArticlePermalinkPath(item);
               return (
                 <article key={item.id} className="fp-card">
                   <a
@@ -377,7 +380,9 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
                       {item.title}
                     </a>
                   </h3>
-                  <p className="fp-meta-time">{formatRelativeBanglaTime(item.created_at)}</p>
+                  <p className="fp-meta-time">
+                    {formatRelativeBanglaTime(item.published_at || item.created_at)}
+                  </p>
                 </article>
               );
             })}

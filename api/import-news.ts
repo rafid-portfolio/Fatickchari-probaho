@@ -545,7 +545,34 @@ function extractLinkImageSrc(html: string): string {
   return "";
 }
 
-function extractJsonLdNews(html: string): { title?: string; body?: string; image?: string } {
+function extractMetaTagsList(html: string): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const addRaw = (raw: string) => {
+    for (const part of String(raw || "").split(/[,;|]+/)) {
+      const clean = decodeHtmlEntities(part).trim().replace(/^#+/, "");
+      if (!clean || clean.length < 2 || clean.length > 48) continue;
+      const key = clean.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        out.push(clean);
+      }
+    }
+  };
+
+  const tagPatterns = [
+    /<meta[^>]+(?:property|name)=["'](?:article:tag|news_keywords|keywords)["'][^>]+content=["']([^"']*)["'][^>]*>/gi,
+    /<meta[^>]+content=["']([^"']*)["'][^>]+(?:property|name)=["'](?:article:tag|news_keywords|keywords)["'][^>]*>/gi,
+  ];
+  for (const re of tagPatterns) {
+    for (const m of html.matchAll(re)) {
+      if (m[1]) addRaw(m[1]);
+    }
+  }
+  return out;
+}
+
+function extractJsonLdNews(html: string): { title?: string; body?: string; image?: string; keywords?: string[] } {
   const matches = html.matchAll(/<script[^>]+type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi);
   for (const m of matches) {
     try {
@@ -561,7 +588,13 @@ function extractJsonLdNews(html: string): { title?: string; body?: string; image
           if (typeof item.image === "string") image = item.image;
           else if (Array.isArray(item.image) && typeof item.image[0] === "string") image = item.image[0];
           else if (item.image && typeof item.image.url === "string") image = item.image.url;
-          if (title || body) return { title, body, image };
+          let keywords: string[] = [];
+          if (Array.isArray(item.keywords)) {
+            keywords = item.keywords.map((k: unknown) => decodeHtmlEntities(String(k || "").trim())).filter(Boolean);
+          } else if (typeof item.keywords === "string") {
+            keywords = item.keywords.split(/[,;]+/).map((k: string) => decodeHtmlEntities(k.trim())).filter(Boolean);
+          }
+          if (title || body) return { title, body, image, keywords };
         }
       }
     } catch {
@@ -729,16 +762,22 @@ function extractFacebookEmbeddedPost(html: string): { text: string; image: strin
 }
 
 function extractArticleParagraphs(html: string): string {
-  const articleMatch = html.match(/<article[\s\S]*?<\/article>/i);
-  const scope = articleMatch ? articleMatch[0] : html;
+  const articleMatch = html.match(/<article\b[\s\S]*?<\/article>/i);
+  const mainMatch = !articleMatch ? html.match(/<main\b[\s\S]*?<\/main>/i) : null;
+  let scope = articleMatch ? articleMatch[0] : mainMatch ? mainMatch[0] : html;
+  scope = scope
+    .replace(/<(?:nav|header|footer|aside|form|script|style)\b[\s\S]*?<\/(?:nav|header|footer|aside|form|script|style)>/gi, " ");
   const paragraphs: string[] = [];
   const pMatches = scope.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/gi);
   for (const m of pMatches) {
     const clean = stripHtmlTags(m[1]);
-    if (clean.length >= 35 && !/cookie|privacy|subscribe|copyright|সর্বস্বত্ব/i.test(clean)) {
+    if (
+      clean.length >= 30 &&
+      !/cookie|privacy\s*policy|terms\s*of\s*use|subscribe|all\s*rights\s*reserved|সর্বস্বত্ব/i.test(clean)
+    ) {
       paragraphs.push(clean);
     }
-    if (paragraphs.length >= 25) break;
+    if (paragraphs.length >= 30) break;
   }
   return paragraphs.join("\n\n");
 }
@@ -780,13 +819,45 @@ function isFacebookBoilerplateText(text: string): boolean {
   return false;
 }
 
+const NOISE_SEO_HASHTAG_RE =
+  /^(?:reels?|reelsfb|reelsvideo|fbb?|viral(?:post)?|trending|trend|fyp|foryou(?:page)?|explore(?:page)?|video|videos|watch|shorts?|follow|like|share|subscribe|newsfeed)$/i;
+
+const SERVER_SEO_TOPIC_RULES: Array<{ tag: string; pattern: RegExp }> = [
+  { tag: "#ফটিকছড়ি", pattern: /ফটিকছড়ি|ফটিকছড়ি|fatickchari/i },
+  { tag: "#চট্টগ্রাম", pattern: /চট্টগ্রাম|চট্টলা|chattogram|chittagong/i },
+  { tag: "#নাজিরহাট", pattern: /নাজিরহাট|nazirhat/i },
+  { tag: "#ভুজপুর", pattern: /ভুজপুর|bhujpur/i },
+  { tag: "#কাঞ্চননগর", pattern: /কাঞ্চননগর|kanchannagar/i },
+  { tag: "#মাইজভান্ডার", pattern: /মাইজভান্ডার|maizbhandar/i },
+  { tag: "#হাটহাজারী", pattern: /হাটহাজারী|hathazari/i },
+  { tag: "#রাউজান", pattern: /রাউজান|raozan/i },
+  { tag: "#বাংলাদেশ", pattern: /বাংলাদেশ|ঢাকা|জাতীয়|সরকার|bangladesh/i },
+  { tag: "#দুর্ঘটনা", pattern: /দুর্ঘটনা|বিদ্যুৎস্পৃষ্ট|মৃত্যু|আহত|নিহত|অগ্নিকাণ্ড|আগুন/i },
+  { tag: "#আইন_শৃঙ্খলা", pattern: /পুলিশ|থানা|ওসি|মামলা|গ্রেপ্তার|র‍্যাব|আদালত|অভিযান/i },
+  { tag: "#শিক্ষা", pattern: /স্কুল|কলেজ|মাদ্রাসা|বিশ্ববিদ্যালয়|শিক্ষা|পরীক্ষা|শিক্ষার্থী/i },
+  { tag: "#খেলা", pattern: /ক্রিকেট|ফুটবল|খেলা|ম্যাচ|টুর্নামেন্ট|বিশ্বকাপ|বিপিএল/i },
+  { tag: "#রাজনীতি", pattern: /নির্বাচন|রাজনীতি|বিএনপি|জামায়াত|আওয়ামী|সমাবেশ|সংসদ/i },
+  { tag: "#স্বাস্থ্য", pattern: /হাসপাতাল|চিকিৎসা|স্বাস্থ্য|ডাক্তার|ডেঙ্গু/i },
+  { tag: "#কৃষি_ও_আবহাওয়া", pattern: /কৃষি|চাষ|বৃষ্টি|বন্যা|ঘূর্ণিঝড়|আবহাওয়া/i },
+  { tag: "#অর্থনীতি", pattern: /ব্যাংক|টাকা|বাজার|দাম|বাণিজ্য|রপ্তানি|বাজেট/i },
+  { tag: "#আন্তর্জাতিক", pattern: /যুক্তরাষ্ট্র|ভারত|পাকিস্তান|চীন|গাজা|জাতিসংঘ|আন্তর্জাতিক/i },
+];
+
+function isUsefulSeoTag(rawTag: string): boolean {
+  const clean = String(rawTag || "").trim().replace(/^#+/, "");
+  if (!clean || clean.length < 2 || clean.length > 45) return false;
+  if (/^(?:[0-9]{1,5}|[0-9a-f]{6})$/i.test(clean)) return false;
+  if (NOISE_SEO_HASHTAG_RE.test(clean)) return false;
+  return true;
+}
+
 function extractHashtagsServer(text: string): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
   const matches = String(text || "").matchAll(/#([\p{L}\p{M}\p{N}_]{1,60})/gu);
   for (const m of matches) {
     const rawTag = m[1]?.trim();
-    if (!rawTag || /^(?:[0-9]{1,5}|[0-9a-f]{6})$/i.test(rawTag)) continue;
+    if (!rawTag || !isUsefulSeoTag(rawTag)) continue;
     const tag = `#${rawTag}`;
     const key = tag.toLowerCase();
     if (!seen.has(key)) {
@@ -795,6 +866,45 @@ function extractHashtagsServer(text: string): string[] {
     }
   }
   return out;
+}
+
+function sliceHeadlineAtWordBoundary(text: string, maxLen = 125): string {
+  const clean = text.replace(/\s+/g, " ").trim();
+  if (clean.length <= maxLen) return clean;
+  const sub = clean.slice(0, maxLen);
+  const lastSpace = sub.lastIndexOf(" ");
+  return (lastSpace > 24 ? sub.slice(0, lastSpace) : sub).replace(/[|,:\-–—]+$/, "").trim();
+}
+
+function buildServerSeoTags(title: string, body: string, existingTags: string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const t of existingTags) {
+    const clean = String(t || "").trim().replace(/^#+/, "").replace(/\s+/g, "_");
+    if (!isUsefulSeoTag(clean)) continue;
+    const tag = `#${clean}`;
+    const key = tag.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(tag);
+    }
+  }
+  const hay = `${title}\n${body}`;
+  for (const rule of SERVER_SEO_TOPIC_RULES) {
+    if (out.length >= 6) break;
+    if (rule.pattern.test(hay) && !seen.has(rule.tag.toLowerCase())) {
+      seen.add(rule.tag.toLowerCase());
+      out.push(rule.tag);
+    }
+  }
+  for (const fb of ["#ফটিকছড়ি", "#চট্টগ্রাম", "#বাংলাদেশ", "#সর্বশেষ_সংবাদ"]) {
+    if (out.length >= 5) break;
+    if (!seen.has(fb.toLowerCase())) {
+      seen.add(fb.toLowerCase());
+      out.push(fb);
+    }
+  }
+  return out.slice(0, 7);
 }
 
 function stripNoiseServer(raw: string): string {
@@ -826,6 +936,7 @@ function stripNoiseServer(raw: string): string {
       .replace(TRAILING_BRAND_SUFFIX_RE, "")
       .replace(/#[\p{L}\p{M}\p{N}_]{1,60}/gu, " ")
       .replace(/\s*(?:See more|See less|আরও দেখুন|আরও পড়ুন|আরও পড়ুন)\s*$/iu, "")
+      .replace(/^\s*(?:বিস্তারিত|খবর|সংবাদ)\s*[:：\-–—]\s*/iu, "")
       .replace(/\s*[|•·]+\s*$/g, "")
       .replace(/^\s*[|•·]+\s*/g, "")
       .replace(/\s{2,}/g, " ")
@@ -840,12 +951,16 @@ function stripNoiseServer(raw: string): string {
   return cleanLines.join("\n").trim();
 }
 
-function cleanImportedServerPayload(rawTitle: string, rawBody: string): {
+function cleanImportedServerPayload(
+  rawTitle: string,
+  rawBody: string,
+  metaKeywords: string[] = []
+): {
   title: string;
   body: string;
   tags: string;
 } {
-  const hashtags = extractHashtagsServer(`${rawTitle}\n${rawBody}`);
+  const inlineHashtags = extractHashtagsServer(`${rawTitle}\n${rawBody}`);
   const titleLines = stripNoiseServer(rawTitle)
     .split("\n")
     .map((l) => l.trim())
@@ -862,7 +977,7 @@ function cleanImportedServerPayload(rawTitle: string, rawBody: string): {
     const first = titleLines[0]
       .replace(/^(?:🔴|⚡|🚨|📢|📰|📌|✅|▶️|👉|▪️|•|\*|-)+\s*/u, "")
       .trim();
-    if (first.length <= 150) {
+    if (first.length <= 145) {
       headline = first;
       extraBodyLines.push(...titleLines.slice(1));
     } else {
@@ -871,17 +986,17 @@ function cleanImportedServerPayload(rawTitle: string, rawBody: string): {
         headline = sentenceMatch[1].trim();
         extraBodyLines.push(sentenceMatch[2].trim(), ...titleLines.slice(1));
       } else {
-        headline = `${first.slice(0, 110).trim()}...`;
+        headline = sliceHeadlineAtWordBoundary(first, 115);
         extraBodyLines.push(first, ...titleLines.slice(1));
       }
     }
   } else if (bodyLines.length > 0) {
     const first = bodyLines[0];
-    if (first.length <= 150) {
+    if (first.length <= 145) {
       headline = first;
     } else {
       const sentenceMatch = first.match(/^(.{18,140}?[।?!.])\s+([\s\S]+)$/);
-      headline = sentenceMatch ? sentenceMatch[1].trim() : `${first.slice(0, 110).trim()}...`;
+      headline = sentenceMatch ? sentenceMatch[1].trim() : sliceHeadlineAtWordBoundary(first, 115);
     }
   }
 
@@ -902,16 +1017,20 @@ function cleanImportedServerPayload(rawTitle: string, rawBody: string): {
     paragraphs = paragraphs.slice(1);
   }
 
+  const finalBody = paragraphs.length > 0 ? paragraphs.join("\n\n") : headline;
+  const seoTags = buildServerSeoTags(headline, finalBody, [...inlineHashtags, ...metaKeywords]);
+
   return {
     title: headline,
-    body: paragraphs.length > 0 ? paragraphs.join("\n\n") : headline,
-    tags: hashtags.join(" "),
+    body: finalBody,
+    tags: seoTags.join(" "),
   };
 }
 
 interface ExtractedHtmlNews {
   rawTitle: string;
   rawBody: string;
+  rawTags?: string[];
   imageUrl: string | null;
   finalUrl: string;
   isLoginGate: boolean;
@@ -950,6 +1069,7 @@ async function fetchAndParseUrl(
     const rawHtml = (await response.text()).slice(0, 4_500_000);
     const metaCanonical = isFb ? extractCanonicalUrlFromHtml(rawHtml, finalUrl) : null;
     const resolvedCanonical = unwrappedNextUrl || metaCanonical || hopCanonical;
+    const metaTags = extractMetaTagsList(rawHtml);
     const jsonLd = extractJsonLdNews(rawHtml);
     const ogTitle = extractMetaContent(rawHtml, ["og:title", "twitter:title"]);
     const htmlTitleMatch = rawHtml.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
@@ -970,6 +1090,9 @@ async function fetchAndParseUrl(
     let candidateTitle = pickClean(jsonLd.title || ogTitle || "");
     if (!candidateTitle) {
       candidateTitle = pickClean(fallbackTitle);
+    }
+    if (candidateTitle && !stripNoiseServer(candidateTitle)) {
+      candidateTitle = "";
     }
 
     let candidateBody =
@@ -1002,6 +1125,7 @@ async function fetchAndParseUrl(
     return {
       rawTitle: candidateTitle || candidateBody,
       rawBody: candidateBody || candidateTitle,
+      rawTags: [...(jsonLd.keywords || []), ...metaTags],
       imageUrl,
       finalUrl: metaCanonical || finalUrl,
       isLoginGate: isLoginRedirect && !hasValidText,
@@ -1324,6 +1448,7 @@ export default async function handler(req: VercelReq, res: VercelRes) {
     let extracted: ExtractedHtmlNews = {
       rawTitle: "",
       rawBody: "",
+      rawTags: [],
       imageUrl: null,
       finalUrl: targetUrl.toString(),
       isLoginGate: false,
@@ -1347,6 +1472,9 @@ export default async function handler(req: VercelReq, res: VercelRes) {
         ) {
           extracted.rawBody = cleanBody;
         }
+      }
+      if (Array.isArray(next.rawTags) && next.rawTags.length > 0) {
+        extracted.rawTags = Array.from(new Set([...(extracted.rawTags || []), ...next.rawTags]));
       }
       if (!extracted.imageUrl && next.imageUrl) extracted.imageUrl = next.imageUrl;
       if (next.finalUrl && !next.finalUrl.includes("/login")) extracted.finalUrl = next.finalUrl;
@@ -1512,7 +1640,11 @@ export default async function handler(req: VercelReq, res: VercelRes) {
       return;
     }
 
-    const cleaned = cleanImportedServerPayload(extracted.rawTitle, extracted.rawBody);
+    const cleaned = cleanImportedServerPayload(
+      extracted.rawTitle,
+      extracted.rawBody,
+      extracted.rawTags || []
+    );
 
     if (!cleaned.title && !cleaned.body) {
       res.status(200).json({

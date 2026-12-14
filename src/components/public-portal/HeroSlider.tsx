@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   formatRelativeBanglaTime,
+  getArticlePermalinkPath,
   getExcerpt,
   PublicArticle,
 } from "../../lib/publicPortalData";
@@ -132,7 +133,7 @@ export const HeroSlider: React.FC<HeroSliderProps> = ({ slides, onNavigate }) =>
     >
       <div ref={trackRef} className="fp-slider-track">
         {slides.map((slide, idx) => {
-          const href = `/news/${encodeURIComponent(String(slide.id))}`;
+          const href = getArticlePermalinkPath(slide);
           const hasPhoto = Boolean(slide.image_url);
           return (
             <div key={slide.id} className="fp-slide-item">

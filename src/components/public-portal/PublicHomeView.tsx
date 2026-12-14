@@ -1,6 +1,7 @@
 import React from "react";
 import {
   formatRelativeBanglaTime,
+  getArticlePermalinkPath,
   getExcerpt,
   parseCategoriesList,
   PublicArticle,
@@ -74,7 +75,7 @@ export const PublicHomeView: React.FC<PublicHomeViewProps> = ({
         ) : (
           <div className="fp-grid-4">
             {matched.map((item) => {
-              const href = `/news/${encodeURIComponent(item.id)}`;
+              const href = getArticlePermalinkPath(item);
               return (
                 <article key={item.id} className="fp-card">
                   <a
@@ -157,7 +158,7 @@ export const PublicHomeView: React.FC<PublicHomeViewProps> = ({
   }
 
   const renderSmallPhotoCard = (item: PublicArticle) => {
-    const href = `/news/${encodeURIComponent(item.id)}`;
+    const href = getArticlePermalinkPath(item);
     return (
       <article key={item.id} className="fp-card">
         <a
@@ -183,7 +184,7 @@ export const PublicHomeView: React.FC<PublicHomeViewProps> = ({
     const lead = items[0];
     const rest = items.slice(1, 5);
     const catHref = `/?c=${encodeURIComponent(cat)}`;
-    const leadHref = `/news/${encodeURIComponent(lead.id)}`;
+    const leadHref = getArticlePermalinkPath(lead);
 
     return (
       <div key={cat}>
@@ -220,7 +221,7 @@ export const PublicHomeView: React.FC<PublicHomeViewProps> = ({
 
         <div className="fp-cat-list">
           {rest.map((story) => {
-            const href = `/news/${encodeURIComponent(story.id)}`;
+            const href = getArticlePermalinkPath(story);
             return (
               <article key={story.id} className="fp-cat-row">
                 <a
@@ -348,7 +349,7 @@ export const PublicHomeView: React.FC<PublicHomeViewProps> = ({
                   <div className="fp-tab-panels">
                     <div className="fp-tab-panel fp-tab-panel-latest">
                       {latestTabStories.map((story) => {
-                        const href = `/news/${encodeURIComponent(story.id)}`;
+                        const href = getArticlePermalinkPath(story);
                         return (
                           <a
                             key={story.id}
@@ -365,7 +366,7 @@ export const PublicHomeView: React.FC<PublicHomeViewProps> = ({
 
                     <div className="fp-tab-panel fp-tab-panel-popular">
                       {popularTabStories.map((story) => {
-                        const href = `/news/${encodeURIComponent(story.id)}`;
+                        const href = getArticlePermalinkPath(story);
                         return (
                           <a
                             key={story.id}
@@ -426,16 +427,16 @@ export const PublicHomeView: React.FC<PublicHomeViewProps> = ({
             <div className="fp-split-2">
               <article>
                 <a
-                  href={`/news/${encodeURIComponent(fatikLead.id)}`}
-                  onClick={(e) => handleLink(e, `/news/${encodeURIComponent(fatikLead.id)}`)}
+                  href={getArticlePermalinkPath(fatikLead)}
+                  onClick={(e) => handleLink(e, getArticlePermalinkPath(fatikLead))}
                   className="fp-photo-box fp-ratio-16-10"
                 >
                   <PortalPhoto src={fatikLead.image_url} alt={fatikLead.title} />
                 </a>
                 <h3 className="fp-lead-title">
                   <a
-                    href={`/news/${encodeURIComponent(fatikLead.id)}`}
-                    onClick={(e) => handleLink(e, `/news/${encodeURIComponent(fatikLead.id)}`)}
+                    href={getArticlePermalinkPath(fatikLead)}
+                    onClick={(e) => handleLink(e, getArticlePermalinkPath(fatikLead))}
                   >
                     {fatikLead.title}
                   </a>
@@ -469,16 +470,16 @@ export const PublicHomeView: React.FC<PublicHomeViewProps> = ({
 
                 <article>
                   <a
-                    href={`/news/${encodeURIComponent(ctgList[0].id)}`}
-                    onClick={(e) => handleLink(e, `/news/${encodeURIComponent(ctgList[0].id)}`)}
+                    href={getArticlePermalinkPath(ctgList[0])}
+                    onClick={(e) => handleLink(e, getArticlePermalinkPath(ctgList[0]))}
                     className="fp-photo-box fp-ratio-16-10"
                   >
                     <PortalPhoto src={ctgList[0].image_url} alt={ctgList[0].title} />
                   </a>
                   <h3 className="fp-lead-title">
                     <a
-                      href={`/news/${encodeURIComponent(ctgList[0].id)}`}
-                      onClick={(e) => handleLink(e, `/news/${encodeURIComponent(ctgList[0].id)}`)}
+                      href={getArticlePermalinkPath(ctgList[0])}
+                      onClick={(e) => handleLink(e, getArticlePermalinkPath(ctgList[0]))}
                     >
                       {ctgList[0].title}
                     </a>
@@ -494,16 +495,16 @@ export const PublicHomeView: React.FC<PublicHomeViewProps> = ({
               <div className="fp-split-2">
                 <article>
                   <a
-                    href={`/news/${encodeURIComponent(ctgList[0].id)}`}
-                    onClick={(e) => handleLink(e, `/news/${encodeURIComponent(ctgList[0].id)}`)}
+                    href={getArticlePermalinkPath(ctgList[0])}
+                    onClick={(e) => handleLink(e, getArticlePermalinkPath(ctgList[0]))}
                     className="fp-photo-box fp-ratio-16-10"
                   >
                     <PortalPhoto src={ctgList[0].image_url} alt={ctgList[0].title} />
                   </a>
                   <h3 className="fp-lead-title">
                     <a
-                      href={`/news/${encodeURIComponent(ctgList[0].id)}`}
-                      onClick={(e) => handleLink(e, `/news/${encodeURIComponent(ctgList[0].id)}`)}
+                      href={getArticlePermalinkPath(ctgList[0])}
+                      onClick={(e) => handleLink(e, getArticlePermalinkPath(ctgList[0]))}
                     >
                       {ctgList[0].title}
                     </a>
@@ -534,7 +535,7 @@ export const PublicHomeView: React.FC<PublicHomeViewProps> = ({
 
             <div className="fp-sports-grid">
               {sportsList.map((item) => {
-                const href = `/news/${encodeURIComponent(item.id)}`;
+                const href = getArticlePermalinkPath(item);
                 return (
                   <article key={item.id} className="fp-sports-item">
                     <a

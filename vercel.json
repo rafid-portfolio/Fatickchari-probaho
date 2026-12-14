@@ -49,6 +49,28 @@
     },
     {
       "source": "/news/(.*)",
+      "has": [
+        {
+          "type": "header",
+          "key": "user-agent",
+          "value": ".*(facebookexternalhit|Facebot|WhatsApp|Twitterbot|TelegramBot|LinkedInBot|Slackbot|Discordbot|Googlebot|bingbot|Applebot).*"
+        }
+      ],
+      "destination": "/api/news-meta?path=$1"
+    },
+    {
+      "source": "/article/(.*)",
+      "has": [
+        {
+          "type": "header",
+          "key": "user-agent",
+          "value": ".*(facebookexternalhit|Facebot|WhatsApp|Twitterbot|TelegramBot|LinkedInBot|Slackbot|Discordbot|Googlebot|bingbot|Applebot).*"
+        }
+      ],
+      "destination": "/api/news-meta?path=$1"
+    },
+    {
+      "source": "/news/(.*)",
       "destination": "/index.html"
     },
     {

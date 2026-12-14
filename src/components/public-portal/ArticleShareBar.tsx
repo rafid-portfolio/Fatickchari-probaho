@@ -4,15 +4,20 @@ import { getArticleCanonicalUrl } from "../../lib/publicPortalData";
 interface ArticleShareBarProps {
   title: string;
   articleId: string;
+  category?: string;
   siteUrl?: string | null;
 }
 
 export const ArticleShareBar: React.FC<ArticleShareBarProps> = ({
   title,
   articleId,
+  category,
   siteUrl,
 }) => {
-  const canonicalUrl = getArticleCanonicalUrl(articleId, siteUrl);
+  const canonicalUrl = getArticleCanonicalUrl(
+    { id: articleId, title, category },
+    siteUrl
+  );
   const [copied, setCopied] = useState<"none" | "link" | "messenger">("none");
   const [canNativeShare, setCanNativeShare] = useState(false);
 

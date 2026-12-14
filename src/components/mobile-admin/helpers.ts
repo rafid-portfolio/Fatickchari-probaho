@@ -1,5 +1,9 @@
 import { SupabaseClient } from "@supabase/supabase-js";
 import { AdminAdSlot } from "../../lib/supabaseClient";
+import {
+  ArticlePermalinkTarget,
+  buildArticlePermalinkPath,
+} from "../../lib/articlePermalink";
 
 export const ADMIN_CATEGORIES = [
   "ফটিকছড়ি",
@@ -214,12 +218,12 @@ export function normalizeSiteBaseUrl(siteUrl?: string | null): string {
 }
 
 export function buildArticlePermalink(
-  articleId: string | number,
+  articleOrId: string | number | ArticlePermalinkTarget,
   siteUrl?: string | null
 ): string {
-  const cleanId = encodeURIComponent(String(articleId ?? "").trim());
+  const path = buildArticlePermalinkPath(articleOrId);
   const base = normalizeSiteBaseUrl(siteUrl);
-  return base ? `${base}/news/${cleanId}` : `/news/${cleanId}`;
+  return base ? `${base}${path}` : path;
 }
 
 export function normalizeAdminSettingsRows(
@@ -498,10 +502,10 @@ export async function copyTextToClipboard(text: string): Promise<boolean> {
 }
 
 export async function shareArticleWithOneClick(
-  article: { id: string | number; title: string },
+  article: { id: string | number; title: string; category?: string | null },
   siteUrl?: string | null
 ): Promise<"shared" | "copied" | "failed"> {
-  const url = buildArticlePermalink(article.id, siteUrl);
+  const url = buildArticlePermalink(article, siteUrl);
   if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
     try {
       await navigator.share({

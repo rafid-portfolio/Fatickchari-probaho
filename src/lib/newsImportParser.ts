@@ -28,16 +28,44 @@ const CATEGORY_KEYWORDS: Array<{ category: string; pattern: RegExp }> = [
 
 const SEO_TOPIC_RULES: Array<{ tag: string; pattern: RegExp }> = [
   { tag: "#ফটিকছড়ি", pattern: /ফটিকছড়ি|ফটিকছড়ি|fatickchari/i },
-  { tag: "#চট্টগ্রাম", pattern: /চট্টগ্রাম|chattogram|chittagong/i },
+  { tag: "#চট্টগ্রাম", pattern: /চট্টগ্রাম|চট্টলা|chattogram|chittagong/i },
   { tag: "#নাজিরহাট", pattern: /নাজিরহাট|nazirhat/i },
   { tag: "#ভুজপুর", pattern: /ভুজপুর|bhujpur/i },
+  { tag: "#কাঞ্চননগর", pattern: /কাঞ্চননগর|kanchannagar/i },
+  { tag: "#নানুপুর", pattern: /নানুপুর|nanupur/i },
   { tag: "#মাইজভান্ডার", pattern: /মাইজভান্ডার|maizbhandar/i },
   { tag: "#হাটহাজারী", pattern: /হাটহাজারী|hathazari/i },
+  { tag: "#রাউজান", pattern: /রাউজান|raozan/i },
   { tag: "#বাংলাদেশ", pattern: /বাংলাদেশ|ঢাকা|জাতীয়|সরকার|bangladesh/i },
-  { tag: "#খেলা", pattern: /ক্রিকেট|ফুটবল|খেলা|ম্যাচ|টুর্নামেন্ট/i },
-  { tag: "#শিক্ষা", pattern: /স্কুল|কলেজ|মাদ্রাসা|শিক্ষা|পরীক্ষা/i },
-  { tag: "#রাজনীতি", pattern: /নির্বাচন|রাজনীতি|বিএনপি|জামায়াত|সমাবেশ/i },
+  { tag: "#দুর্ঘটনা", pattern: /দুর্ঘটনা|বিদ্যুৎস্পৃষ্ট|মৃত্যু|আহত|নিহত|অগ্নিকাণ্ড|আগুন/i },
+  { tag: "#আইন_শৃঙ্খলা", pattern: /পুলিশ|থানা|ওসি|মামলা|গ্রেপ্তার|র‍্যাব|আদালত|অভিযান/i },
+  { tag: "#খেলা", pattern: /ক্রিকেট|ফুটবল|খেলা|ম্যাচ|টুর্নামেন্ট|বিশ্বকাপ|বিপিএল/i },
+  { tag: "#শিক্ষা", pattern: /স্কুল|কলেজ|মাদ্রাসা|বিশ্ববিদ্যালয়|শিক্ষা|পরীক্ষা|শিক্ষার্থী/i },
+  { tag: "#রাজনীতি", pattern: /নির্বাচন|রাজনীতি|বিএনপি|জামায়াত|আওয়ামী|সমাবেশ|সংসদ/i },
+  { tag: "#স্বাস্থ্য", pattern: /হাসপাতাল|চিকিৎসা|স্বাস্থ্য|ডাক্তার|ডেঙ্গু/i },
+  { tag: "#কৃষি_ও_আবহাওয়া", pattern: /কৃষি|চাষ|বৃষ্টি|বন্যা|ঘূর্ণিঝড়|আবহাওয়া/i },
+  { tag: "#অর্থনীতি", pattern: /ব্যাংক|টাকা|বাজার|দাম|বাণিজ্য|রপ্তানি|বাজেট/i },
+  { tag: "#আন্তর্জাতিক", pattern: /যুক্তরাষ্ট্র|ভারত|পাকিস্তান|চীন|গাজা|জাতিসংঘ|আন্তর্জাতিক/i },
 ];
+
+const NOISE_HASHTAG_RE =
+  /^(?:reels?|reelsfb|reelsvideo|fbb?|viral(?:post)?|trending|trend|fyp|foryou(?:page)?|explore(?:page)?|video|videos|watch|shorts?|follow|like|share|subscribe|newsfeed)$/i;
+
+function isCleanSeoHashtag(rawTag: string): boolean {
+  const clean = String(rawTag || "").trim().replace(/^#+/, "");
+  if (!clean || clean.length < 2 || clean.length > 48) return false;
+  if (/^(?:[0-9]{1,5}|[0-9a-f]{6})$/i.test(clean)) return false;
+  if (NOISE_HASHTAG_RE.test(clean)) return false;
+  return true;
+}
+
+function sliceBanglaAtWordBoundary(text: string, maxLen = 115): string {
+  const clean = String(text || "").replace(/\s+/g, " ").trim();
+  if (clean.length <= maxLen) return clean;
+  const sub = clean.slice(0, maxLen);
+  const lastSpace = sub.lastIndexOf(" ");
+  return (lastSpace > 24 ? sub.slice(0, lastSpace) : sub).replace(/[|,:\-–—]+$/, "").trim();
+}
 
 const FB_METRIC_PREFIX_RE =
   /^(?:[\d.,০-৯]+\s*[KkMmBb]?\s*(?:টি\s*)?(?:ভিউ|দেখেছেন|প্রতিক্রিয়া|প্রতিক্রিয়া|রিঅ্যাক্ট|লাইক|মন্তব্য|কমেন্ট|শেয়ার|শেয়ার|ফলোয়ার|views?|reactions?|likes?|comments?|shares?|plays?)(?:\s*[·•,|/&-]\s*[\d.,০-৯]+\s*[KkMmBb]?\s*(?:টি\s*)?(?:ভিউ|দেখেছেন|প্রতিক্রিয়া|প্রতিক্রিয়া|রিঅ্যাক্ট|লাইক|মন্তব্য|কমেন্ট|শেয়ার|শেয়ার|ফলোয়ার|views?|reactions?|likes?|comments?|shares?|plays?))*)\s*[|•·\-–—:]\s*/iu;
@@ -46,7 +74,10 @@ const TRAILING_BRAND_SUFFIX_RE =
   /\s*[|\-–—]\s*(?:Facebook|ফেসবুক|Facebook Watch|Reels?|দৈনিক ফটিকছড়ি প্রবাহ|দৈনিক ফটিকছড়ি প্রবাহ|Dainik Fatickchari Probaho|Fatickchari Probaho|Prothom Alo|প্রথম আলো|Daily Star|The Daily Star|Jugantor|যুগান্তর|Kaler Kantho|কালের কণ্ঠ|Samakal|সমকাল|Ittefaq|ইত্তেফাক|bdnews24(?:\.com)?|Bangla Tribune|Somoy News|Jamuna TV)\s*$/iu;
 
 const NOISE_ONLY_LINE_RE =
-  /^(?:দৈনিক ফটিকছড়ি প্রবাহ|দৈনিক ফটিকছড়ি প্রবাহ|Dainik Fatickchari Probaho|Fatickchari Probaho|Facebook|ফেসবুক|See more\.?|See less\.?|আরও দেখুন\.?|আরও পড়ুন\.?|আরও পড়ুন\.?|বিস্তারিত দেখুন\.?|বিস্তারিত পড়ুন\.?|Follow|ফলো করুন|Like|Comment|Share|Log in|Sign up|Watch more)$/iu;
+  /^(?:দৈনিক ফটিকছড়ি প্রবাহ|দৈনিক ফটিকছড়ি প্রবাহ|Dainik Fatickchari Probaho|Fatickchari Probaho|Facebook|ফেসবুক|See more\.?|See less\.?|আরও দেখুন\.?|আরও পড়ুন\.?|আরও পড়ুন\.?|বিস্তারিত দেখুন\.?|বিস্তারিত পড়ুন\.?|Follow|ফলো করুন|Like|Comment|Share|Send|Copy link|Log in|Sign up|Watch more|Most relevant|Top comments|All reactions:?|Active)$/iu;
+
+const FB_TIMESTAMP_OR_UI_LINE_RE =
+  /^(?:just now|এইমাত্র|yesterday(?:\s+at\s+[\d:]+\s*(?:am|pm)?)?|গতকাল(?:\s+[\d০-৯:]+)?|[\d০-৯]+\s*(?:sec|secs|second|seconds|min|mins|minute|minutes|hr|hrs|hour|hours|day|days|wk|wks|week|weeks|mo|mos|month|months|yr|yrs|year|years)(?:\s+ago)?|[\d০-৯]+\s*(?:সেকেন্ড|মিনিট|ঘণ্টা|ঘন্টা|দিন|সপ্তাহ|মাস|বছর)\s*(?:আগে|পূর্বে)|[\d০-৯]+\s*[smhdwy]|(?:january|february|march|april|may|june|july|august|september|october|november|december)\s+[\d০-৯]{1,2}(?:,\s*[\d০-৯]{4})?(?:\s+at\s+[\d:]+\s*(?:am|pm)?)?|[\d০-৯]{1,2}\s+(?:january|february|march|april|may|june|july|august|september|october|november|december)(?:\s+[\d০-৯]{4})?(?:\s+at\s+[\d:]+\s*(?:am|pm)?)?|[\d.,০-৯]+\s*[KkMmBb]?\s*(?:টি\s*)?(?:ভিউ|দেখেছেন|প্রতিক্রিয়া|প্রতিক্রিয়া|রিঅ্যাক্ট|লাইক|মন্তব্য|কমেন্ট|শেয়ার|শেয়ার|views?|reactions?|likes?|comments?|shares?|plays?)|[\d.,০-৯]+[KkMm]?)$/iu;
 
 const FB_LOGIN_BOILERPLATE_EXACT_RE =
   /^(?:log\s*in(?:\s+or\s+sign\s+up)?(?:\s+to\s+(?:view|facebook))?|log\s*into\s*facebook|facebook|facebook\s*[-–—|]\s*log\s*in.*|video|reels?|watch|error|redirecting\.{0,3})$/iu;
@@ -116,9 +147,7 @@ export function extractHashtagsFromText(text: string): string[] {
   const matches = String(text || "").matchAll(/#([\p{L}\p{M}\p{N}_]{1,60})/gu);
   for (const m of matches) {
     const rawTag = m[1]?.trim();
-    if (!rawTag) continue;
-    // Skip pure numeric IDs or 6-char hex color codes
-    if (/^(?:[0-9]{1,5}|[0-9a-f]{6})$/i.test(rawTag)) continue;
+    if (!rawTag || !isCleanSeoHashtag(rawTag)) continue;
     const normalized = `#${rawTag}`;
     const key = normalized.toLowerCase();
     if (!seen.has(key)) {
@@ -178,7 +207,9 @@ export function suggestSeoHashtags(params: {
   category?: string;
   existingTags?: string;
 }): string {
-  const existing = parseHashtagTokens(params.existingTags).map((t) => `#${t}`);
+  const existing = parseHashtagTokens(params.existingTags)
+    .filter((t) => isCleanSeoHashtag(t))
+    .map((t) => `#${t.replace(/\s+/g, "_")}`);
   const seen = new Set(existing.map((t) => t.toLowerCase()));
   const out = [...existing];
 
@@ -200,7 +231,7 @@ export function suggestSeoHashtags(params: {
     }
   }
 
-  for (const fallback of ["#ফটিকছড়ি", "#চট্টগ্রাম", "#সর্বশেষ_সংবাদ"]) {
+  for (const fallback of ["#ফটিকছড়ি", "#চট্টগ্রাম", "#বাংলাদেশ", "#সর্বশেষ_সংবাদ"]) {
     if (out.length >= 5) break;
     if (!seen.has(fallback.toLowerCase())) {
       seen.add(fallback.toLowerCase());
@@ -243,6 +274,7 @@ function stripNoiseFromBlock(raw: string): string {
       // Strip inline hashtags so they go cleanly to the SEO hashtag box instead of cluttering text
       .replace(/#[\p{L}\p{M}\p{N}_]{1,60}/gu, " ")
       .replace(/\s*(?:See more|See less|আরও দেখুন|আরও পড়ুন|আরও পড়ুন)\s*$/iu, "")
+      .replace(/^\s*(?:বিস্তারিত|খবর|সংবাদ)\s*[:：\-–—]\s*/iu, "")
       .replace(/\s*[|•·]+\s*$/g, "")
       .replace(/^\s*[|•·]+\s*/g, "")
       .replace(/\s{2,}/g, " ")
@@ -250,6 +282,7 @@ function stripNoiseFromBlock(raw: string): string {
 
     if (!line) continue;
     if (NOISE_ONLY_LINE_RE.test(line)) continue;
+    if (FB_TIMESTAMP_OR_UI_LINE_RE.test(line)) continue;
     if (/^https?:\/\/(?:www\.|m\.|l\.)?(?:facebook\.com|fb\.watch|fb\.com)\/\S+$/i.test(line)) {
       continue;
     }
@@ -300,7 +333,7 @@ export function cleanImportedNewsContent(params: {
         headline = sentenceMatch[1].trim();
         extraBodyLines.push(sentenceMatch[2].trim(), ...titleLines.slice(1));
       } else {
-        headline = `${first.slice(0, 110).trim()}...`;
+        headline = sliceBanglaAtWordBoundary(first, 115);
         extraBodyLines.push(first, ...titleLines.slice(1));
       }
     }
@@ -313,7 +346,7 @@ export function cleanImportedNewsContent(params: {
       headline = first;
     } else {
       const sentenceMatch = first.match(/^(.{18,140}?[।?!.])\s+([\s\S]+)$/);
-      headline = sentenceMatch ? sentenceMatch[1].trim() : `${first.slice(0, 110).trim()}...`;
+      headline = sentenceMatch ? sentenceMatch[1].trim() : sliceBanglaAtWordBoundary(first, 115);
     }
   }
 
@@ -342,20 +375,18 @@ export function cleanImportedNewsContent(params: {
     allowed
   );
 
-  const tags =
-    hashtags.length > 0
-      ? formatHashtagsString(hashtags)
-      : suggestSeoHashtags({
-          title: headline,
-          body: finalBody,
-          category: categoryHint || undefined,
-        });
+  const tags = suggestSeoHashtags({
+    title: headline,
+    body: finalBody,
+    category: categoryHint || undefined,
+    existingTags: formatHashtagsString(hashtags),
+  });
 
   return {
     title: headline,
     body: finalBody,
     tags,
-    hashtags,
+    hashtags: parseHashtagTokens(tags).map((t) => `#${t}`),
     categoryHint,
   };
 }
@@ -396,7 +427,7 @@ export function parsePastedNewsText(
         title = sentenceMatch[1].trim();
         bodyLines = [sentenceMatch[2].trim(), ...lines.slice(1)];
       } else {
-        title = `${first.slice(0, 110).trim()}...`;
+        title = sliceBanglaAtWordBoundary(first, 115);
         bodyLines = [first, ...lines.slice(1)];
       }
     }
@@ -408,13 +439,12 @@ export function parsePastedNewsText(
     allowedCategories
   );
   const tags =
-    hashtags.length > 0
-      ? formatHashtagsString(hashtags)
-      : title || body
+    title || body || hashtags.length > 0
       ? suggestSeoHashtags({
           title,
           body,
           category: categoryHint || undefined,
+          existingTags: formatHashtagsString(hashtags),
         })
       : "";
 
@@ -422,7 +452,7 @@ export function parsePastedNewsText(
     title,
     body,
     tags,
-    hashtags,
+    hashtags: tags ? parseHashtagTokens(tags).map((t) => `#${t}`) : hashtags,
     categoryHint,
     firstUrl,
   };

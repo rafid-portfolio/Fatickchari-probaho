@@ -1,3 +1,5 @@
+import { buildArticlePermalinkPath } from "../src/lib/articlePermalink";
+
 interface VercelReq {
   url?: string;
   headers?: Record<string, string | string[] | undefined>;
@@ -45,7 +47,13 @@ export default async function handler(_req: VercelReq, res: VercelRes) {
     normalizeOrigin(getEnv("VITE_SITE_URL") || getEnv("NEXT_PUBLIC_SITE_URL")) ||
     DEFAULT_SITE_URL;
 
-  let articles: Array<{ id: string; updated_at?: string | null; created_at?: string }> = [];
+  let articles: Array<{
+    id: string;
+    title?: string;
+    category?: string;
+    updated_at?: string | null;
+    created_at?: string;
+  }> = [];
 
   if (sbUrl && sbKey) {
     const controller = new AbortController();
@@ -54,7 +62,7 @@ export default async function handler(_req: VercelReq, res: VercelRes) {
       const headers = { apikey: sbKey, Authorization: `Bearer ${sbKey}` };
       const [artRes, setRes] = await Promise.all([
         fetch(
-          `${sbUrl}/rest/v1/articles?select=id,updated_at,created_at&status=eq.published&order=created_at.desc&limit=1000`,
+          `${sbUrl}/rest/v1/articles?select=id,title,category,updated_at,created_at&status=eq.published&order=created_at.desc&limit=1000`,
           { headers, signal: controller.signal }
         ),
         fetch(`${sbUrl}/rest/v1/settings?select=*&limit=20`, {
@@ -78,6 +86,8 @@ export default async function handler(_req: VercelReq, res: VercelRes) {
       if (artRes.ok) {
         const rows = (await artRes.json()) as Array<{
           id: string | number;
+          title?: string;
+          category?: string;
           updated_at?: string | null;
           created_at?: string;
         }>;
@@ -86,6 +96,8 @@ export default async function handler(_req: VercelReq, res: VercelRes) {
             .filter((r) => r.id !== null && r.id !== undefined)
             .map((r) => ({
               id: String(r.id),
+              title: r.title,
+              category: r.category,
               updated_at: r.updated_at,
               created_at: r.created_at,
             }));
@@ -103,7 +115,7 @@ export default async function handler(_req: VercelReq, res: VercelRes) {
     `  <url>\n    <loc>${escapeXml(siteOrigin)}/</loc>\n    <lastmod>${nowIso}</lastmod>\n    <changefreq>always</changefreq>\n    <priority>1.0</priority>\n  </url>`,
     `  <url>\n    <loc>${escapeXml(siteOrigin)}/epaper</loc>\n    <lastmod>${nowIso}</lastmod>\n    <changefreq>daily</changefreq>\n    <priority>0.8</priority>\n  </url>`,
     ...articles.map((a) => {
-      const loc = `${siteOrigin}/news/${encodeURIComponent(a.id)}`;
+      const loc = `${siteOrigin}${buildArticlePermalinkPath(a)}`;
       const lastMod = new Date(a.updated_at || a.created_at || Date.now()).toISOString();
       return `  <url>\n    <loc>${escapeXml(loc)}</loc>\n    <lastmod>${lastMod}</lastmod>\n    <changefreq>weekly</changefreq>\n    <priority>0.9</priority>\n  </url>`;
     }),

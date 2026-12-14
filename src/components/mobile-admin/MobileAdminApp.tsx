@@ -302,7 +302,7 @@ export const MobileAdminApp: React.FC = () => {
   };
 
   const handleQuickCopyLink = async (story: AdminArticle) => {
-    const permalink = buildArticlePermalink(story.id, settings?.site_url);
+    const permalink = buildArticlePermalink(story, settings?.site_url);
     const ok = await copyTextToClipboard(permalink);
     if (ok) {
       setCopiedId(story.id);
@@ -398,7 +398,7 @@ export const MobileAdminApp: React.FC = () => {
 
   const renderStoryRow = (story: AdminArticle) => {
     const isPublished = story.status === "published";
-    const permalink = buildArticlePermalink(story.id, settings?.site_url);
+    const permalink = buildArticlePermalink(story, settings?.site_url);
     const isCopied = copiedId === story.id;
     const viewCount = Number(story.views || 0);
     const readerCount = Number(story.readers || 0);

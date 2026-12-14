@@ -230,6 +230,11 @@ export const supabase: SupabaseClient | null = isSupabaseConfigured
 `
   );
 
+  const permalinkModule = readProjectFile("src/lib/articlePermalink.ts");
+  if (permalinkModule) {
+    zip.file(`${rootFolder}/src/lib/articlePermalink.ts`, permalinkModule);
+  }
+
   let dataModule = readProjectFile("src/lib/publicPortalData.ts");
   if (dataModule) {
     dataModule = dataModule.replace(
@@ -1154,7 +1159,7 @@ export async function generateMetadata({
   }
 
   const siteUrl = getCanonicalSiteUrl(snapshot.settings.site_url);
-  const canonicalUrl = getArticleCanonicalUrl(article.id, snapshot.settings.site_url);
+  const canonicalUrl = getArticleCanonicalUrl(article, snapshot.settings.site_url);
   const description = getExcerpt(article.body, 155);
   const publishedTime = article.published_at || article.created_at;
   const modifiedTime = article.updated_at || publishedTime;
@@ -1240,7 +1245,7 @@ export default async function NewsDetailPage({
   }
 
   const siteUrl = getCanonicalSiteUrl(snapshot.settings.site_url);
-  const canonicalUrl = getArticleCanonicalUrl(article.id, snapshot.settings.site_url);
+  const canonicalUrl = getArticleCanonicalUrl(article, snapshot.settings.site_url);
   const absImage = toAbsolutePublicUrl(article.image_url, siteUrl) || \`\${siteUrl}/logo.png\`;
   const publishedIso = article.published_at || article.created_at;
   const modifiedIso = article.updated_at || publishedIso;
@@ -1416,6 +1421,7 @@ export default async function NewsDetailPage({
           <ArticleShareBar
             title={article.title}
             articleId={article.id}
+            category={article.category}
             siteUrl={snapshot.settings.site_url}
           />
         </div>
@@ -1426,7 +1432,7 @@ export default async function NewsDetailPage({
           <nav className="fp-prev-next" aria-label="পূর্ববর্তী ও পরবর্তী সংবাদ">
             {prevArticle ? (
               <a
-                href={getArticlePermalinkPath(prevArticle.id)}
+                href={getArticlePermalinkPath(prevArticle)}
                 className="fp-prev-next-item"
               >
                 <span className="fp-prev-next-label">‹ পূর্ববর্তী সংবাদ</span>
@@ -1438,7 +1444,7 @@ export default async function NewsDetailPage({
 
             {nextArticle ? (
               <a
-                href={getArticlePermalinkPath(nextArticle.id)}
+                href={getArticlePermalinkPath(nextArticle)}
                 className="fp-prev-next-item fp-prev-next-item--right"
               >
                 <span className="fp-prev-next-label">পরবর্তী সংবাদ ›</span>
@@ -1457,20 +1463,23 @@ export default async function NewsDetailPage({
               <span className="fp-sec-arrow" aria-hidden="true">»</span>
             </h2>
             <div className="fp-grid-4">
-              {related.map((item) => (
-                <article key={item.id} className="fp-card">
-                  <a
-                    href={getArticlePermalinkPath(item.id)}
-                    className="fp-photo-box fp-ratio-16-10"
-                  >
-                    <PortalPhoto src={item.image_url} alt={item.title} />
-                  </a>
-                  <h3 className="fp-card-title">
-                    <a href={getArticlePermalinkPath(item.id)}>{item.title}</a>
-                  </h3>
-                  <p className="fp-meta-time">{formatRelativeBanglaTime(item.created_at)}</p>
-                </article>
-              ))}
+              {related.map((item) => {
+                const href = getArticlePermalinkPath(item);
+                return (
+                  <article key={item.id} className="fp-card">
+                    <a
+                      href={href}
+                      className="fp-photo-box fp-ratio-16-10"
+                    >
+                      <PortalPhoto src={item.image_url} alt={item.title} />
+                    </a>
+                    <h3 className="fp-card-title">
+                      <a href={href}>{item.title}</a>
+                    </h3>
+                    <p className="fp-meta-time">{formatRelativeBanglaTime(item.published_at || item.created_at)}</p>
+                  </article>
+                );
+              })}
             </div>
           </section>
         )}
@@ -1483,17 +1492,34 @@ export default async function NewsDetailPage({
 
   zip.file(
     `${rootFolder}/src/app/news/[id]/[...slug]/page.tsx`,
-    `import NewsDetailPage, { generateMetadata } from "../page";
+    `import NewsDetailPage, { generateMetadata as baseGenerateMetadata } from "../page";
 
 export const dynamic = "force-dynamic";
-export { generateMetadata };
+
+async function resolveJoinedParams(
+  params: Promise<{ id: string; slug?: string[] }>
+): Promise<{ id: string }> {
+  const p = await params;
+  const joined = [p.id, ...(Array.isArray(p.slug) ? p.slug : [])]
+    .filter(Boolean)
+    .join("/");
+  return { id: joined };
+}
+
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ id: string; slug?: string[] }>;
+}) {
+  return baseGenerateMetadata({ params: resolveJoinedParams(params) });
+}
 
 export default function NewsDetailWithSlugPage({
   params,
 }: {
-  params: Promise<{ id: string }>;
+  params: Promise<{ id: string; slug?: string[] }>;
 }) {
-  return <NewsDetailPage params={params} />;
+  return <NewsDetailPage params={resolveJoinedParams(params)} />;
 }
 `
   );
@@ -1614,7 +1640,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   try {
     const { data, error } = await supabase
       .from("articles")
-      .select("id,updated_at,created_at")
+      .select("id,title,category,updated_at,created_at")
       .eq("status", "published")
       .order("created_at", { ascending: false })
       .limit(1000);
@@ -1623,7 +1649,11 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       for (const row of data) {
         if (!row.id) continue;
         entries.push({
-          url: getArticleCanonicalUrl(String(row.id)),
+          url: getArticleCanonicalUrl({
+            id: String(row.id),
+            title: row.title,
+            category: row.category,
+          }),
           lastModified: new Date(row.updated_at || row.created_at || Date.now()),
           changeFrequency: "weekly",
           priority: 0.9,
@@ -1658,13 +1688,19 @@ function escapeXml(value: string): string {
 
 export async function GET() {
   const cutoffIso = new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString();
-  let rows: Array<{ id: string | number; title: string; published_at?: string | null; created_at: string }> = [];
+  let rows: Array<{
+    id: string | number;
+    title: string;
+    category?: string | null;
+    published_at?: string | null;
+    created_at: string;
+  }> = [];
 
   if (supabase) {
     try {
       const { data, error } = await supabase
         .from("articles")
-        .select("id,title,published_at,created_at")
+        .select("id,title,category,published_at,created_at")
         .eq("status", "published")
         .gte("created_at", cutoffIso)
         .order("created_at", { ascending: false })
@@ -1674,7 +1710,7 @@ export async function GET() {
       } else {
         const fallback = await supabase
           .from("articles")
-          .select("id,title,published_at,created_at")
+          .select("id,title,category,published_at,created_at")
           .eq("status", "published")
           .order("created_at", { ascending: false })
           .limit(50);
@@ -1689,7 +1725,13 @@ export async function GET() {
 
   const urlsXml = rows
     .map((item) => {
-      const loc = escapeXml(getArticleCanonicalUrl(String(item.id)));
+      const loc = escapeXml(
+        getArticleCanonicalUrl({
+          id: String(item.id),
+          title: item.title,
+          category: item.category,
+        })
+      );
       const pubIso = escapeXml(new Date(item.published_at || item.created_at).toISOString());
       const title = escapeXml(item.title.trim());
       return [
@@ -1772,7 +1814,12 @@ export async function GET() {
 
   const itemsXml = rows
     .map((item) => {
-      const link = escapeXml(getArticleCanonicalUrl(String(item.id), siteUrl));
+      const link = escapeXml(
+        getArticleCanonicalUrl(
+          { id: String(item.id), title: item.title, category: item.category },
+          siteUrl
+        )
+      );
       const pubDate = escapeXml(new Date(item.published_at || item.created_at).toUTCString());
       const desc = escapeXml(getExcerpt(String(item.body || ""), 220));
       return [
@@ -2171,6 +2218,7 @@ export interface AdminSettings {
   ga_measurement_id?: string | null;
   ga_property_id?: string | null;
   site_url?: string | null;
+  google_site_verification?: string | null;
   updated_at?: string;
 }
 
@@ -2193,6 +2241,7 @@ export const supabase: SupabaseClient | null = isSupabaseConfigured
   const gaLibFiles = [
     "src/lib/googleAnalyticsAuth.ts",
     "src/lib/googleAnalyticsApi.ts",
+    "src/lib/articlePermalink.ts",
     "src/lib/newsImportParser.ts",
   ];
   for (const rel of gaLibFiles) {
