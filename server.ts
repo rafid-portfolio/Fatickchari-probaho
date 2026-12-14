@@ -13,6 +13,7 @@ import {
 import { loadDatabase, saveDatabase } from "./server/db";
 import { clampString, extractYoutubeEmbedUrl, sanitizeExternalUrl } from "./server/sanitize";
 import { buildArticlePermalinkPath, extractArticleIdFromInput } from "./src/lib/articlePermalink";
+import { buildVideoObjectJsonLd } from "./src/lib/videoUtils";
 import { AdPlacement, Advertisement, NewsArticle, OpinionItem, PhotoGalleryItem } from "./src/types/portal";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -619,11 +620,6 @@ async function startServer() {
     await importNewsHandler(req, res as unknown as Parameters<typeof importNewsHandler>[1]);
   });
 
-  app.post("/api/import-fb-page", async (req, res) => {
-    const { default: importFbPageHandler } = await import("./api/import-fb-page");
-    await importFbPageHandler(req, res as unknown as Parameters<typeof importFbPageHandler>[1]);
-  });
-
   const escapeXml = (val: string) =>
     String(val || "")
       .replace(/&/g, "&amp;")
@@ -710,6 +706,7 @@ async function startServer() {
     const urls = [
       `  <url>\n    <loc>${escapeXml(siteOrigin)}/</loc>\n    <lastmod>${nowIso}</lastmod>\n    <changefreq>always</changefreq>\n    <priority>1.0</priority>\n  </url>`,
       `  <url>\n    <loc>${escapeXml(siteOrigin)}/epaper</loc>\n    <lastmod>${nowIso}</lastmod>\n    <changefreq>daily</changefreq>\n    <priority>0.8</priority>\n  </url>`,
+      `  <url>\n    <loc>${escapeXml(siteOrigin)}/emergency</loc>\n    <lastmod>${nowIso}</lastmod>\n    <changefreq>weekly</changefreq>\n    <priority>0.7</priority>\n  </url>`,
       ...articles.map((a) => {
         const loc = encodeURI(`${siteOrigin}${buildArticlePermalinkPath(a)}`);
         const lastMod = new Date(a.updated_at || a.created_at || Date.now()).toISOString();
@@ -856,6 +853,7 @@ async function startServer() {
                 body?: string;
                 category?: string;
                 tags?: string | null;
+                video_url?: string | null;
                 image_url?: string | null;
                 published_at?: string | null;
                 created_at?: string;
@@ -863,15 +861,21 @@ async function startServer() {
               const article = rows?.[0];
               if (article?.title) {
                 let rawTags = String(article.tags || "").trim();
-                if (!rawTags && settingsResp && settingsResp.ok) {
+                let resolvedVideoUrl = String(article.video_url || "").trim();
+                if ((!rawTags || !resolvedVideoUrl) && settingsResp && settingsResp.ok) {
                   try {
                     const sRows = (await settingsResp.json()) as Array<Record<string, unknown>>;
-                    const tagKey = `article_tags_${articleId}`;
-                    const kv = Array.isArray(sRows)
-                      ? sRows.find((r) => String(r.key || "").trim() === tagKey)
-                      : null;
-                    if (kv && kv.value) {
-                      rawTags = String(kv.value).trim();
+                    if (Array.isArray(sRows)) {
+                      if (!rawTags) {
+                        const tagKey = `article_tags_${articleId}`;
+                        const kv = sRows.find((r) => String(r.key || "").trim() === tagKey);
+                        if (kv && kv.value) rawTags = String(kv.value).trim();
+                      }
+                      if (!resolvedVideoUrl) {
+                        const videoKey = `article_video_${articleId}`;
+                        const vkv = sRows.find((r) => String(r.key || "").trim() === videoKey);
+                        if (vkv && vkv.value) resolvedVideoUrl = String(vkv.value).trim();
+                      }
                     }
                   } catch {
                     // Ignore fallback settings lookup error
@@ -934,28 +938,65 @@ async function startServer() {
                     : `${sbUrl}/storage/v1/object/public/media/${imgRaw.replace(/^\/+/, "").replace(/^media\//, "")}`
                   : `${siteOrigin}/logo.png`;
                 const imgEsc = escapeHtmlAttr(absImg);
-                const newsJsonLd = JSON.stringify({
-                  "@context": "https://schema.org",
-                  "@type": "NewsArticle",
-                  mainEntityOfPage: { "@type": "WebPage", "@id": canonicalUrl },
-                  headline: article.title,
-                  alternativeHeadline: `${article.title} — ${article.category || "সংবাদ"}`,
+                const videoJsonLd = buildVideoObjectJsonLd({
+                  title: article.title,
                   description: String(article.body || "").replace(/\s+/g, " ").trim().slice(0, 155),
-                  keywords: seoKeywords.join(", "),
-                  image: [absImg],
-                  datePublished: pubDate || new Date().toISOString(),
-                  dateModified: pubDate || new Date().toISOString(),
-                  articleSection: article.category || "সংবাদ",
-                  inLanguage: "bn-BD",
-                  isAccessibleForFree: true,
-                  author: { "@type": "Person", name: "নিজস্ব প্রতিবেদক" },
-                  publisher: {
-                    "@type": "NewsMediaOrganization",
-                    name: "দৈনিক ফটিকছড়ি প্রবাহ",
-                    url: siteOrigin,
-                    logo: { "@type": "ImageObject", url: `${siteOrigin}/logo.png` },
-                  },
-                }).replace(/</g, "\\u003c");
+                  thumbnailUrl: absImg,
+                  uploadDate: pubDate || new Date().toISOString(),
+                  videoUrl: resolvedVideoUrl,
+                });
+                const newsJsonLd = JSON.stringify(
+                  videoJsonLd
+                    ? {
+                        "@context": "https://schema.org",
+                        "@graph": [
+                          {
+                            "@type": "NewsArticle",
+                            mainEntityOfPage: { "@type": "WebPage", "@id": canonicalUrl },
+                            headline: article.title,
+                            alternativeHeadline: `${article.title} — ${article.category || "সংবাদ"}`,
+                            description: String(article.body || "").replace(/\s+/g, " ").trim().slice(0, 155),
+                            keywords: seoKeywords.join(", "),
+                            image: [absImg],
+                            datePublished: pubDate || new Date().toISOString(),
+                            dateModified: pubDate || new Date().toISOString(),
+                            articleSection: article.category || "সংবাদ",
+                            inLanguage: "bn-BD",
+                            isAccessibleForFree: true,
+                            author: { "@type": "Person", name: "নিজস্ব প্রতিবেদক" },
+                            publisher: {
+                              "@type": "NewsMediaOrganization",
+                              name: "দৈনিক ফটিকছড়ি প্রবাহ",
+                              url: siteOrigin,
+                              logo: { "@type": "ImageObject", url: `${siteOrigin}/logo.png` },
+                            },
+                          },
+                          videoJsonLd,
+                        ],
+                      }
+                    : {
+                        "@context": "https://schema.org",
+                        "@type": "NewsArticle",
+                        mainEntityOfPage: { "@type": "WebPage", "@id": canonicalUrl },
+                        headline: article.title,
+                        alternativeHeadline: `${article.title} — ${article.category || "সংবাদ"}`,
+                        description: String(article.body || "").replace(/\s+/g, " ").trim().slice(0, 155),
+                        keywords: seoKeywords.join(", "),
+                        image: [absImg],
+                        datePublished: pubDate || new Date().toISOString(),
+                        dateModified: pubDate || new Date().toISOString(),
+                        articleSection: article.category || "সংবাদ",
+                        inLanguage: "bn-BD",
+                        isAccessibleForFree: true,
+                        author: { "@type": "Person", name: "নিজস্ব প্রতিবেদক" },
+                        publisher: {
+                          "@type": "NewsMediaOrganization",
+                          name: "দৈনিক ফটিকছড়ি প্রবাহ",
+                          url: siteOrigin,
+                          logo: { "@type": "ImageObject", url: `${siteOrigin}/logo.png` },
+                        },
+                      }
+                ).replace(/</g, "\\u003c");
 
                 html = html
                   .replace(/<link\s+rel="canonical"\s+href="[^"]*"\s*\/?>/, `<link rel="canonical" href="${canonicalEsc}" />`)

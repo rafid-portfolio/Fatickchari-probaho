@@ -7,6 +7,7 @@ export interface AdminArticle {
   category: string;
   tags?: string | null;
   image_url: string | null;
+  video_url?: string | null;
   status: "draft" | "published";
   views?: number | null;
   readers?: number | null;
@@ -53,6 +54,7 @@ export interface AdminSettings {
   ga_property_id?: string | null;
   site_url?: string | null;
   google_site_verification?: string | null;
+  emergency_services?: string | null;
   updated_at?: string;
 }
 

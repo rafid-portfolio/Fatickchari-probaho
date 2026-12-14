@@ -5,6 +5,7 @@ import {
   getExcerpt,
   PublicArticle,
 } from "../../lib/publicPortalData";
+import { parseVideoEmbedInfo } from "../../lib/videoUtils";
 import { PortalPhoto } from "./PortalPhoto";
 
 interface HeroSliderProps {
@@ -159,6 +160,7 @@ export const HeroSlider: React.FC<HeroSliderProps> = ({ slides, onNavigate }) =>
                       src={slide.image_url}
                       alt={slide.title}
                       eager={idx === 0}
+                      isVideo={parseVideoEmbedInfo(slide.video_url).valid}
                     />
                     <span className="fp-photo-scrim" aria-hidden="true" />
                     <div className="fp-slide-caption">

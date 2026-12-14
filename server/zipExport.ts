@@ -2188,6 +2188,7 @@ export interface AdminArticle {
   body: string;
   category: string;
   tags?: string | null;
+  video_url?: string | null;
   image_url: string | null;
   status: "draft" | "published";
   views?: number | null;
@@ -2224,6 +2225,7 @@ export interface AdminSettings {
   ticker: string;
   trending: string;
   categories?: string;
+  emergency_services?: string | null;
   about: string;
   editor: string;
   address: string;
@@ -2259,6 +2261,8 @@ export const supabase: SupabaseClient | null = isSupabaseConfigured
     "src/lib/googleAnalyticsApi.ts",
     "src/lib/articlePermalink.ts",
     "src/lib/newsImportParser.ts",
+    "src/lib/emergencyServices.ts",
+    "src/lib/videoUtils.ts",
   ];
   for (const rel of gaLibFiles) {
     const content = readProjectFile(rel);
@@ -2321,57 +2325,6 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const importFbPageContent = readProjectFile("api/import-fb-page.ts");
-  if (importFbPageContent) {
-    const nextFbPageCore = importFbPageContent
-      .replace("export default async function handler(", "async function handleImportFbPage(")
-      .trim();
-
-    zip.file(
-      `${rootFolder}/src/app/api/import-fb-page/route.ts`,
-      `import { NextRequest, NextResponse } from "next/server";
-
-${nextFbPageCore}
-
-export async function POST(req: NextRequest) {
-  let payload: Record<string, unknown> = {};
-  try {
-    payload = (await req.json()) as Record<string, unknown>;
-  } catch {
-    payload = {};
-  }
-
-  let statusCode = 200;
-  let responseBody: unknown = { ok: false, error: "Import error" };
-  const headers: Record<string, string> = {};
-
-  const fakeRes: VercelRes = {
-    status(code: number) {
-      statusCode = code;
-      return fakeRes;
-    },
-    setHeader(name: string, value: string) {
-      headers[name] = value;
-    },
-    json(data: unknown) {
-      responseBody = data;
-    },
-  };
-
-  await handleImportFbPage(
-    {
-      method: "POST",
-      body: payload,
-      headers: Object.fromEntries(req.headers.entries()),
-    },
-    fakeRes
-  );
-  return NextResponse.json(responseBody, { status: statusCode, headers });
-}
-`
-    );
-  }
-
   const firebaseCfg = readProjectFile("firebase-applet-config.json");
   if (firebaseCfg) {
     zip.file(`${rootFolder}/firebase-applet-config.json`, firebaseCfg);
@@ -2383,8 +2336,8 @@ export async function POST(req: NextRequest) {
     "src/components/mobile-admin/AdminIcons.tsx",
     "src/components/mobile-admin/usePWAInstall.ts",
     "src/components/mobile-admin/AdminLoginScreen.tsx",
+    "src/components/mobile-admin/PhotocardGeneratorModal.tsx",
     "src/components/mobile-admin/StoryEditorSheet.tsx",
-    "src/components/mobile-admin/FacebookPageImportModal.tsx",
     "src/components/mobile-admin/AnalyticsTab.tsx",
     "src/components/mobile-admin/AdsTab.tsx",
     "src/components/mobile-admin/SettingsTab.tsx",
@@ -2417,6 +2370,7 @@ export async function POST(req: NextRequest) {
 
   // Copy real generated PNG icons & official brand assets into Next.js public/
   const iconFiles = [
+    "public/logo.png",
     "public/pwa-192x192.png",
     "public/pwa-512x512.png",
     "public/pwa-maskable-512x512.png",

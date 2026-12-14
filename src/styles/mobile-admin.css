@@ -1714,3 +1714,59 @@
   height: 180px;
   object-fit: contain;
 }
+
+/* Photocard Generator Modal */
+.ma-photocard-modal {
+  z-index: 90;
+}
+
+.ma-photocard-preview-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.ma-photocard-loading {
+  width: 100%;
+  min-height: 260px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ma-muted);
+}
+
+.ma-photocard-preview-img {
+  width: 100%;
+  max-width: 360px;
+  aspect-ratio: 4 / 5;
+  object-fit: contain;
+  border-radius: 10px;
+  border: 1px solid var(--ma-border);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
+}
+
+.ma-photocard-trigger-btn {
+  width: 100%;
+}
+
+.ma-video-status-note {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.45;
+  background-color: #ebfbee;
+  border: 1px solid #b2f2bb;
+  color: #1f6f35;
+}
+
+.ma-video-status-note--warn {
+  background-color: #fff4e5;
+  border-color: #ffd8a8;
+  color: #8a4b00;
+}
+

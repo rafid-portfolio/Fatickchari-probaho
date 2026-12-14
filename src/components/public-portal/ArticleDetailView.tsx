@@ -13,7 +13,9 @@ import {
   toAbsolutePublicUrl,
   trackArticleReadAnalytics,
 } from "../../lib/publicPortalData";
+import { buildVideoObjectJsonLd, parseVideoEmbedInfo } from "../../lib/videoUtils";
 import { ArticleShareBar } from "./ArticleShareBar";
+import { LazyVideoPlayer } from "./LazyVideoPlayer";
 import { PortalAdSlot } from "./PortalAdSlot";
 import { PortalPhoto } from "./PortalPhoto";
 
@@ -39,6 +41,7 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
   }, [article.id]);
 
   const articleTags = useMemo(() => parseArticleTagsList(article.tags), [article.tags]);
+  const videoInfo = useMemo(() => parseVideoEmbedInfo(article.video_url), [article.video_url]);
 
   useEffect(() => {
     document.title = `${article.title} — দৈনিক ফটিকছড়ি প্রবাহ`;
@@ -135,63 +138,76 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
     setHreflang("bn", canonicalUrl);
     setHreflang("x-default", canonicalUrl);
 
+    const graphItems: Array<Record<string, unknown>> = [
+      {
+        "@type": "NewsArticle",
+        mainEntityOfPage: {
+          "@type": "WebPage",
+          "@id": canonicalUrl,
+        },
+        headline: article.title,
+        alternativeHeadline: `${article.title} — ${article.category}`,
+        description: excerpt,
+        keywords: seoKeywords.join(", "),
+        image: [absImage],
+        datePublished: publishedIso,
+        dateModified: modifiedIso,
+        articleSection: article.category,
+        inLanguage: "bn-BD",
+        isAccessibleForFree: true,
+        author: {
+          "@type": "Person",
+          name: "নিজস্ব প্রতিবেদক",
+        },
+        publisher: {
+          "@type": "NewsMediaOrganization",
+          name: "দৈনিক ফটিকছড়ি প্রবাহ",
+          url: resolvedSiteUrl,
+          logo: {
+            "@type": "ImageObject",
+            url: `${resolvedSiteUrl}/logo.png`,
+          },
+        },
+      },
+      {
+        "@type": "BreadcrumbList",
+        itemListElement: [
+          {
+            "@type": "ListItem",
+            position: 1,
+            name: "প্রচ্ছদ",
+            item: resolvedSiteUrl,
+          },
+          {
+            "@type": "ListItem",
+            position: 2,
+            name: article.category,
+            item: `${resolvedSiteUrl}/?c=${encodeURIComponent(article.category)}`,
+          },
+          {
+            "@type": "ListItem",
+            position: 3,
+            name: article.title,
+            item: canonicalUrl,
+          },
+        ],
+      },
+    ];
+
+    const videoJsonLd = buildVideoObjectJsonLd({
+      title: article.title,
+      description: excerpt,
+      thumbnailUrl: absImage,
+      uploadDate: publishedIso,
+      videoUrl: article.video_url,
+    });
+    if (videoJsonLd) {
+      graphItems.push(videoJsonLd);
+    }
+
     const newsArticleJsonLd = {
       "@context": "https://schema.org",
-      "@graph": [
-        {
-          "@type": "NewsArticle",
-          mainEntityOfPage: {
-            "@type": "WebPage",
-            "@id": canonicalUrl,
-          },
-          headline: article.title,
-          alternativeHeadline: `${article.title} — ${article.category}`,
-          description: excerpt,
-          keywords: seoKeywords.join(", "),
-          image: [absImage],
-          datePublished: publishedIso,
-          dateModified: modifiedIso,
-          articleSection: article.category,
-          inLanguage: "bn-BD",
-          isAccessibleForFree: true,
-          author: {
-            "@type": "Person",
-            name: "নিজস্ব প্রতিবেদক",
-          },
-          publisher: {
-            "@type": "NewsMediaOrganization",
-            name: "দৈনিক ফটিকছড়ি প্রবাহ",
-            url: resolvedSiteUrl,
-            logo: {
-              "@type": "ImageObject",
-              url: `${resolvedSiteUrl}/logo.png`,
-            },
-          },
-        },
-        {
-          "@type": "BreadcrumbList",
-          itemListElement: [
-            {
-              "@type": "ListItem",
-              position: 1,
-              name: "প্রচ্ছদ",
-              item: resolvedSiteUrl,
-            },
-            {
-              "@type": "ListItem",
-              position: 2,
-              name: article.category,
-              item: `${resolvedSiteUrl}/?c=${encodeURIComponent(article.category)}`,
-            },
-            {
-              "@type": "ListItem",
-              position: 3,
-              name: article.title,
-              item: canonicalUrl,
-            },
-          ],
-        },
-      ],
+      "@graph": graphItems,
     };
 
     let ldScript = document.getElementById("fp-article-jsonld") as HTMLScriptElement | null;
@@ -272,7 +288,13 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
         </p>
       </div>
 
-      {article.image_url ? (
+      {videoInfo.valid && article.video_url ? (
+        <LazyVideoPlayer
+          videoUrl={article.video_url}
+          thumbnailUrl={article.image_url}
+          title={article.title}
+        />
+      ) : article.image_url ? (
         <div className="fp-article-photo">
           <PortalPhoto src={article.image_url} alt={article.title} eager />
         </div>
@@ -391,7 +413,11 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
                     onClick={(e) => handleLink(e, href)}
                     className="fp-photo-box fp-ratio-16-10"
                   >
-                    <PortalPhoto src={item.image_url} alt={item.title} />
+                    <PortalPhoto
+                      src={item.image_url}
+                      alt={item.title}
+                      isVideo={parseVideoEmbedInfo(item.video_url).valid}
+                    />
                   </a>
                   <h3 className="fp-card-title">
                     <a href={href} onClick={(e) => handleLink(e, href)}>

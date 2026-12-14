@@ -21,6 +21,7 @@ create table if not exists public.articles (
   category text not null default 'ফটিকছড়ি',
   tags text not null default '',
   image_url text,
+  video_url text not null default '',
   status text not null default 'draft' check (status in ('draft', 'published')),
   views bigint not null default 0,
   readers bigint not null default 0,
@@ -32,6 +33,7 @@ create table if not exists public.articles (
 alter table public.articles add column if not exists views bigint not null default 0;
 alter table public.articles add column if not exists readers bigint not null default 0;
 alter table public.articles add column if not exists tags text not null default '';
+alter table public.articles add column if not exists video_url text not null default '';
 
 create index if not exists articles_created_at_idx on public.articles (created_at desc);
 create index if not exists articles_status_idx on public.articles (status);
@@ -165,6 +167,7 @@ create table if not exists public.settings (
   ga_property_id text not null default '',
   site_url text not null default '',
   google_site_verification text not null default '',
+  emergency_services text not null default '[]',
   updated_at timestamptz not null default now()
 );
 
@@ -175,11 +178,12 @@ alter table public.settings add column if not exists ga_measurement_id text not 
 alter table public.settings add column if not exists ga_property_id text not null default '';
 alter table public.settings add column if not exists site_url text not null default '';
 alter table public.settings add column if not exists google_site_verification text not null default '';
+alter table public.settings add column if not exists emergency_services text not null default '[]';
 
 insert into public.settings (
-  id, ticker, trending, categories, about, editor, address, email, phone, whatsapp, facebook, ga_measurement_id, ga_property_id, site_url, google_site_verification
+  id, ticker, trending, categories, about, editor, address, email, phone, whatsapp, facebook, ga_measurement_id, ga_property_id, site_url, google_site_verification, emergency_services
 )
-values ('default', '', '', '', '', '', '', '', '', '', '', '', '', '', '')
+values ('default', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '[]')
 on conflict (id) do nothing;
 
 -- Automatically keep updated_at fresh

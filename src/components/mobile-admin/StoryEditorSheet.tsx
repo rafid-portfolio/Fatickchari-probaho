@@ -13,6 +13,7 @@ import {
   buildArticlePermalink,
   copyTextToClipboard,
   saveArticleTagsToSettings,
+  saveArticleVideoToSettings,
   shareArticleWithOneClick,
   toBanglaDigits,
   uploadImageToMediaBucket,
@@ -29,6 +30,8 @@ import {
   parsePastedNewsText,
   suggestSeoHashtags,
 } from "../../lib/newsImportParser";
+import { parseVideoEmbedInfo } from "../../lib/videoUtils";
+import { PhotocardGeneratorModal } from "./PhotocardGeneratorModal";
 
 interface StoryEditorSheetProps {
   article: AdminArticle | null;
@@ -59,6 +62,7 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
     category?: string;
     body?: string;
     tagsInput?: string;
+    videoUrl?: string;
     imageUrl?: string | null;
     smartInput?: string;
   } | null => {
@@ -71,6 +75,7 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
         category?: string;
         body?: string;
         tagsInput?: string;
+        videoUrl?: string;
         imageUrl?: string | null;
         smartInput?: string;
       };
@@ -89,6 +94,9 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
   const [tagsInput, setTagsInput] = useState(
     () => recovered?.tagsInput ?? article?.tags ?? ""
   );
+  const [videoUrl, setVideoUrl] = useState(
+    () => recovered?.videoUrl ?? article?.video_url ?? ""
+  );
   const [imageUrl, setImageUrl] = useState<string | null>(
     () => (recovered && "imageUrl" in recovered ? recovered.imageUrl ?? null : article?.image_url ?? null)
   );
@@ -96,6 +104,7 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
   const [saving, setSaving] = useState(false);
   const [deleteArmed, setDeleteArmed] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [photocardOpen, setPhotocardOpen] = useState(false);
 
   const [publishedStory, setPublishedStory] = useState<AdminArticle | null>(null);
   const [publishedFeedbackMsg, setPublishedFeedbackMsg] = useState("");
@@ -130,12 +139,14 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
       ? title !== (article.title || "") ||
         body !== (article.body || "") ||
         tagsInput !== (article.tags || "") ||
+        videoUrl !== (article.video_url || "") ||
         category !== (article.category || categoryOptions[0]) ||
         imageUrl !== (article.image_url || null)
       : Boolean(
           title.trim() ||
             body.trim() ||
             tagsInput.trim() ||
+            videoUrl.trim() ||
             smartInput.trim() ||
             imageUrl
         );
@@ -156,6 +167,7 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
           category,
           body,
           tagsInput,
+          videoUrl,
           imageUrl: safeImage,
           smartInput,
         })
@@ -174,6 +186,7 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
     smartInput,
     tagsInput,
     title,
+    videoUrl,
   ]);
 
   const uploadDataUrlToStorage = async (dataUrl: string): Promise<string | null> => {
@@ -512,10 +525,21 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
     const cleanTitle = title.trim();
     const cleanBody = body.trim();
     const cleanTags = formatHashtagsString(parseHashtagTokens(tagsInput));
+    const cleanVideoInput = videoUrl.trim();
 
     if (!cleanTitle || !cleanBody) {
       onToast("শিরোনাম ও খবরের বিস্তারিত লিখুন");
       return;
+    }
+
+    let normalizedVideoUrl = "";
+    if (cleanVideoInput) {
+      const parsedVideo = parseVideoEmbedInfo(cleanVideoInput);
+      if (!parsedVideo.valid) {
+        onToast("সঠিক Facebook ভিডিও/রিল বা YouTube লিংক দিন");
+        return;
+      }
+      normalizedVideoUrl = parsedVideo.originalUrl;
     }
 
     setSaving(true);
@@ -548,8 +572,14 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
           : null,
       };
 
-      const isMissingTagsColError = (msg?: string) =>
-        Boolean(msg && /tags/i.test(msg) && /(column|schema|cache|exist)/i.test(msg));
+      const isMissingColError = (msg: string | undefined, col: string) =>
+        Boolean(msg && new RegExp(col, "i").test(msg) && /(column|schema|cache|exist)/i.test(msg));
+
+      const buildFallbackPayload = (includeTags: boolean, includeVideo: boolean) => ({
+        ...basePayload,
+        ...(includeTags ? { tags: cleanTags } : {}),
+        ...(includeVideo ? { video_url: normalizedVideoUrl } : {}),
+      });
 
       if (article) {
         const rawId = String(article.id).trim();
@@ -558,17 +588,25 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
             ? Number(rawId)
             : rawId;
 
+        let includeTags = true;
+        let includeVideo = true;
         let res = await supabase
           .from("articles")
-          .update({ ...basePayload, tags: cleanTags })
+          .update(buildFallbackPayload(includeTags, includeVideo))
           .eq("id", dbId)
           .select("*")
           .single();
 
-        if (res.error && isMissingTagsColError(res.error.message)) {
+        for (let attempt = 0; attempt < 2 && res.error; attempt++) {
+          const msg = res.error.message;
+          const missingTags = includeTags && isMissingColError(msg, "tags");
+          const missingVideo = includeVideo && isMissingColError(msg, "video_url");
+          if (!missingTags && !missingVideo) break;
+          if (missingTags) includeTags = false;
+          if (missingVideo) includeVideo = false;
           res = await supabase
             .from("articles")
-            .update(basePayload)
+            .update(buildFallbackPayload(includeTags, includeVideo))
             .eq("id", dbId)
             .select("*")
             .single();
@@ -579,8 +617,14 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
           ...article,
           ...basePayload,
           tags: cleanTags,
+          video_url: normalizedVideoUrl,
         };
-        savedRecord = { ...rawSaved, id: String(rawSaved.id), tags: cleanTags };
+        savedRecord = {
+          ...rawSaved,
+          id: String(rawSaved.id),
+          tags: cleanTags,
+          video_url: normalizedVideoUrl,
+        };
         successMsg =
           targetStatus === "published"
             ? article.status === "published"
@@ -588,29 +632,45 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
               : "খবর প্রকাশিত হয়েছে"
             : "খসড়া হিসেবে সংরক্ষিত হয়েছে";
       } else {
+        let includeTags = true;
+        let includeVideo = true;
         let res = await supabase
           .from("articles")
-          .insert({ ...basePayload, tags: cleanTags })
+          .insert(buildFallbackPayload(includeTags, includeVideo))
           .select("*")
           .single();
 
-        if (res.error && isMissingTagsColError(res.error.message)) {
+        for (let attempt = 0; attempt < 2 && res.error; attempt++) {
+          const msg = res.error.message;
+          const missingTags = includeTags && isMissingColError(msg, "tags");
+          const missingVideo = includeVideo && isMissingColError(msg, "video_url");
+          if (!missingTags && !missingVideo) break;
+          if (missingTags) includeTags = false;
+          if (missingVideo) includeVideo = false;
           res = await supabase
             .from("articles")
-            .insert(basePayload)
+            .insert(buildFallbackPayload(includeTags, includeVideo))
             .select("*")
             .single();
         }
 
         if (res.error) throw new Error(res.error.message);
         const rawSaved = res.data as AdminArticle;
-        savedRecord = { ...rawSaved, id: String(rawSaved.id), tags: cleanTags };
+        savedRecord = {
+          ...rawSaved,
+          id: String(rawSaved.id),
+          tags: cleanTags,
+          video_url: normalizedVideoUrl,
+        };
         successMsg =
           targetStatus === "published" ? "খবর প্রকাশিত হয়েছে" : "খসড়া সংরক্ষিত হয়েছে";
       }
 
       if (savedRecord?.id) {
-        await saveArticleTagsToSettings(supabase, savedRecord.id, cleanTags);
+        await Promise.all([
+          saveArticleTagsToSettings(supabase, savedRecord.id, cleanTags),
+          saveArticleVideoToSettings(supabase, savedRecord.id, normalizedVideoUrl),
+        ]);
       }
 
       await onSaved(successMsg);
@@ -645,7 +705,10 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
           : rawId;
       const { error } = await supabase.from("articles").delete().eq("id", dbId);
       if (error) throw new Error(error.message);
-      await saveArticleTagsToSettings(supabase, rawId, "");
+      await Promise.all([
+        saveArticleTagsToSettings(supabase, rawId, ""),
+        saveArticleVideoToSettings(supabase, rawId, ""),
+      ]);
       clearRecoveredDraft();
       await onSaved("খবরটি মুছে ফেলা হয়েছে");
       onClose();
@@ -753,6 +816,14 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
               </p>
 
               {renderQuickShareBlock(publishedStory)}
+
+              <button
+                type="button"
+                className="ma-btn-secondary ma-photocard-trigger-btn"
+                onClick={() => setPhotocardOpen(true)}
+              >
+                ফটোকার্ড
+              </button>
             </div>
           </div>
         </div>
@@ -764,6 +835,17 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
             </button>
           </div>
         </footer>
+
+        {photocardOpen && (
+          <PhotocardGeneratorModal
+            headline={publishedStory.title}
+            imageUrl={publishedStory.image_url}
+            category={publishedStory.category}
+            dateIso={publishedStory.published_at || publishedStory.created_at}
+            onClose={() => setPhotocardOpen(false)}
+            onToast={onToast}
+          />
+        )}
       </div>
     );
   }
@@ -911,6 +993,51 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
           </div>
 
           <div className="ma-card">
+            <label htmlFor="story-video-url" className="ma-label">
+              ভিডিও লিংক (ঐচ্ছিক)
+            </label>
+            <input
+              id="story-video-url"
+              type="url"
+              className="ma-input ma-mono-input"
+              placeholder="Facebook ভিডিও/রিল অথবা YouTube লিংক দিন..."
+              value={videoUrl}
+              onChange={(e) => setVideoUrl(e.target.value)}
+            />
+            {videoUrl.trim() && (() => {
+              const info = parseVideoEmbedInfo(videoUrl);
+              if (!info.valid) {
+                return (
+                  <div className="ma-video-status-note ma-video-status-note--warn">
+                    সঠিক Facebook ভিডিও/রিল বা YouTube লিংক দিন।
+                  </div>
+                );
+              }
+              if (!info.isEmbeddable) {
+                return (
+                  <div className="ma-video-status-note ma-video-status-note--warn">
+                    এই Facebook লিংকটি সরাসরি এম্বেড করা যায় না — থাম্বনেইল ছবিসহ &ldquo;Facebook-এ দেখুন&rdquo; বোতাম দেখাবে।
+                  </div>
+                );
+              }
+              return (
+                <div className="ma-video-status-note">
+                  {info.provider === "youtube"
+                    ? info.isVertical
+                      ? "YouTube Shorts শনাক্ত হয়েছে (উল্লম্ব ৯:১৬ প্লেয়ার)"
+                      : "YouTube ভিডিও শনাক্ত হয়েছে"
+                    : info.isVertical
+                    ? "Facebook রিল শনাক্ত হয়েছে (উল্লম্ব ৯:১৬ প্লেয়ার)"
+                    : "Facebook ভিডিও শনাক্ত হয়েছে"}
+                </div>
+              );
+            })()}
+            <p className="ma-muted-note">
+              থাম্বনেইল ছবি কার্ড, সোশ্যাল শেয়ার ও SEO-তে ব্যবহৃত হবে; আর্টিকেল পেজে ক্লিক করলে ভিডিও প্লেয়ার লোড হবে।
+            </p>
+          </div>
+
+          <div className="ma-card">
             <label htmlFor="story-title" className="ma-label">
               শিরোনাম
             </label>
@@ -922,6 +1049,20 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
               onChange={(e) => setTitle(e.target.value)}
             />
           </div>
+
+          <button
+            type="button"
+            className="ma-btn-secondary ma-photocard-trigger-btn"
+            onClick={() => {
+              if (!title.trim()) {
+                onToast("ফটোকার্ড তৈরি করতে আগে শিরোনাম লিখুন");
+                return;
+              }
+              setPhotocardOpen(true);
+            }}
+          >
+            ফটোকার্ড
+          </button>
 
           <div className="ma-card">
             <span className="ma-label">বিভাগ নির্বাচন করুন</span>
@@ -1028,6 +1169,17 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
           </button>
         </div>
       </footer>
+
+      {photocardOpen && (
+        <PhotocardGeneratorModal
+          headline={title}
+          imageUrl={imageUrl}
+          category={category}
+          dateIso={article?.published_at || article?.created_at}
+          onClose={() => setPhotocardOpen(false)}
+          onToast={onToast}
+        />
+      )}
     </div>
   );
 };

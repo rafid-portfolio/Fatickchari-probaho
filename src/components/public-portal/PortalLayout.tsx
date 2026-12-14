@@ -172,6 +172,14 @@ export const PortalLayout: React.FC<PortalLayoutProps> = ({
               </a>
             );
           })}
+
+          <a
+            href="/emergency"
+            onClick={(e) => handleLinkClick(e, "/emergency")}
+            className={`fp-nav-link ${activeNav === "জরুরি সেবা" ? "fp-nav-link--active" : ""}`}
+          >
+            জরুরি সেবা
+          </a>
         </div>
       </nav>
 
@@ -276,6 +284,9 @@ export const PortalLayout: React.FC<PortalLayoutProps> = ({
               ))}
               <a href="/epaper" onClick={(e) => handleLinkClick(e, "/epaper")}>
                 ই-পেপার
+              </a>
+              <a href="/emergency" onClick={(e) => handleLinkClick(e, "/emergency")}>
+                জরুরি সেবা
               </a>
             </div>
 

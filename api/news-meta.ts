@@ -1,4 +1,5 @@
 import { buildArticlePermalinkPath, extractArticleIdFromInput } from "../src/lib/articlePermalink";
+import { buildVideoObjectJsonLd } from "../src/lib/videoUtils";
 
 interface VercelReq {
   url?: string;
@@ -96,6 +97,7 @@ export default async function handler(req: VercelReq, res: VercelRes) {
     ]);
 
     let tagsById = "";
+    let videoById = "";
     if (setResp && setResp.ok) {
       const sRows = (await setResp.json()) as Array<Record<string, unknown>>;
       if (Array.isArray(sRows)) {
@@ -107,6 +109,10 @@ export default async function handler(req: VercelReq, res: VercelRes) {
           (r) => String(r.key || "").trim() === `article_tags_${articleId}`
         );
         if (tagKv?.value) tagsById = String(tagKv.value).trim();
+        const videoKv = sRows.find(
+          (r) => String(r.key || "").trim() === `article_video_${articleId}`
+        );
+        if (videoKv?.value) videoById = String(videoKv.value).trim();
       }
     }
 
@@ -117,6 +123,7 @@ export default async function handler(req: VercelReq, res: VercelRes) {
           body?: string;
           category?: string;
           tags?: string | null;
+          video_url?: string | null;
           image_url?: string | null;
           published_at?: string | null;
           created_at?: string;
@@ -178,44 +185,57 @@ export default async function handler(req: VercelReq, res: VercelRes) {
     const pubDate = article.published_at || article.created_at || new Date().toISOString();
     const modDate = article.updated_at || pubDate;
 
+    const resolvedVideoUrl = String(article.video_url || videoById || "").trim();
+    const graphItems: Array<Record<string, unknown>> = [
+      {
+        "@type": "NewsArticle",
+        mainEntityOfPage: { "@type": "WebPage", "@id": canonicalUrl },
+        headline: article.title,
+        alternativeHeadline: `${article.title} — ${article.category || "সংবাদ"}`,
+        description: cleanDesc,
+        keywords: seoKeywords.join(", "),
+        image: [absImg],
+        datePublished: pubDate,
+        dateModified: modDate,
+        articleSection: article.category || "সংবাদ",
+        inLanguage: "bn-BD",
+        isAccessibleForFree: true,
+        author: { "@type": "Person", name: "নিজস্ব প্রতিবেদক" },
+        publisher: {
+          "@type": "NewsMediaOrganization",
+          name: "দৈনিক ফটিকছড়ি প্রবাহ",
+          url: siteOrigin,
+          logo: { "@type": "ImageObject", url: `${siteOrigin}/logo.png` },
+        },
+      },
+      {
+        "@type": "BreadcrumbList",
+        itemListElement: [
+          { "@type": "ListItem", position: 1, name: "প্রচ্ছদ", item: siteOrigin },
+          {
+            "@type": "ListItem",
+            position: 2,
+            name: article.category || "সংবাদ",
+            item: `${siteOrigin}/?c=${encodeURIComponent(article.category || "সংবাদ")}`,
+          },
+          { "@type": "ListItem", position: 3, name: article.title, item: canonicalUrl },
+        ],
+      },
+    ];
+    const videoJsonLd = buildVideoObjectJsonLd({
+      title: article.title,
+      description: cleanDesc,
+      thumbnailUrl: absImg,
+      uploadDate: pubDate,
+      videoUrl: resolvedVideoUrl,
+    });
+    if (videoJsonLd) {
+      graphItems.push(videoJsonLd);
+    }
+
     const jsonLd = JSON.stringify({
       "@context": "https://schema.org",
-      "@graph": [
-        {
-          "@type": "NewsArticle",
-          mainEntityOfPage: { "@type": "WebPage", "@id": canonicalUrl },
-          headline: article.title,
-          alternativeHeadline: `${article.title} — ${article.category || "সংবাদ"}`,
-          description: cleanDesc,
-          keywords: seoKeywords.join(", "),
-          image: [absImg],
-          datePublished: pubDate,
-          dateModified: modDate,
-          articleSection: article.category || "সংবাদ",
-          inLanguage: "bn-BD",
-          isAccessibleForFree: true,
-          author: { "@type": "Person", name: "নিজস্ব প্রতিবেদক" },
-          publisher: {
-            "@type": "NewsMediaOrganization",
-            name: "দৈনিক ফটিকছড়ি প্রবাহ",
-            url: siteOrigin,
-            logo: { "@type": "ImageObject", url: `${siteOrigin}/logo.png` },
-          },
-        },
-        {
-          "@type": "BreadcrumbList",
-          itemListElement: [
-            { "@type": "ListItem", position: 1, name: "প্রচ্ছদ", item: siteOrigin },
-            {
-              "@type": "ListItem",
-              position: 2,
-              name: article.category || "সংবাদ",
-              item: `${siteOrigin}/?c=${encodeURIComponent(article.category || "সংবাদ")}`,
-            },
-            { "@type": "ListItem", position: 3, name: article.title, item: canonicalUrl },
-          ],
-        },
-      ],
+      "@graph": graphItems,
     }).replace(/</g, "\\u003c");
 
     const paragraphs = rawBody

@@ -14,6 +14,7 @@ import {
   safeDecodeUriSegment,
 } from "../../lib/publicPortalData";
 import { ArticleDetailView } from "./ArticleDetailView";
+import { EmergencyServicesView } from "./EmergencyServicesView";
 import { EPaperPageView } from "./EPaperPageView";
 import { GoogleAnalyticsTracker } from "./GoogleAnalyticsTracker";
 import { PortalLayout } from "./PortalLayout";
@@ -102,8 +103,15 @@ export const PublicPortalRouter: React.FC = () => {
 
       const siteOrigin = getCanonicalSiteUrl(snapshot?.settings.site_url);
       const isEpaper = loc.pathname.startsWith("/epaper");
+      const decodedPath = safeDecodeUriSegment(loc.pathname);
+      const isEmergency =
+        loc.pathname === "/emergency" ||
+        loc.pathname.startsWith("/emergency/") ||
+        decodedPath.startsWith("/জরুরি-সেবা");
       const title = isEpaper
         ? "ই-পেপার — দৈনিক ফটিকছড়ি প্রবাহ"
+        : isEmergency
+        ? "জরুরি সেবা — দৈনিক ফটিকছড়ি প্রবাহ"
         : loc.category
         ? `${loc.category} — দৈনিক ফটিকছড়ি প্রবাহ`
         : loc.query
@@ -111,11 +119,15 @@ export const PublicPortalRouter: React.FC = () => {
         : "দৈনিক ফটিকছড়ি প্রবাহ — Dainik Fatickchari Probaho";
       const description = isEpaper
         ? "দৈনিক ফটিকছড়ি প্রবাহ ই-পেপার — প্রতিদিনের পাতা ও শীর্ষ সংবাদ।"
+        : isEmergency
+        ? "দৈনিক ফটিকছড়ি প্রবাহ জরুরি সেবা — ফটিকছড়ি ও চট্টগ্রামের প্রয়োজনীয় জরুরি যোগাযোগ নম্বর।"
         : loc.category
         ? `${loc.category} বিষয়ক সর্বশেষ সংবাদ ও বিশ্লেষণ — দৈনিক ফটিকছড়ি প্রবাহ।`
         : "দৈনিক ফটিকছড়ি প্রবাহ — ফটিকছড়ি, চট্টগ্রাম ও বাংলাদেশের সর্বশেষ সংবাদ, রাজনীতি, অর্থনীতি, খেলা ও বিশ্লেষণ।";
       const canonical = isEpaper
         ? `${siteOrigin}/epaper`
+        : isEmergency
+        ? `${siteOrigin}/emergency`
         : loc.category
         ? `${siteOrigin}/?c=${encodeURIComponent(loc.category)}`
         : `${siteOrigin}/`;
@@ -249,19 +261,31 @@ export const PublicPortalRouter: React.FC = () => {
     window.scrollTo({ top: 0 });
   }, []);
 
+  const isEmergencyRoute = useMemo(() => {
+    const decoded = safeDecodeUriSegment(loc.pathname);
+    return (
+      loc.pathname === "/emergency" ||
+      loc.pathname.startsWith("/emergency/") ||
+      decoded.startsWith("/জরুরি-সেবা")
+    );
+  }, [loc.pathname]);
+
   const activeNav = useMemo(() => {
     if (loc.pathname.startsWith("/epaper")) return "ই-পেপার";
+    if (isEmergencyRoute) return "জরুরি সেবা";
     if (loc.category) return loc.category;
     if (detailArticle) return detailArticle.category;
     if (loc.query) return "";
     return "প্রচ্ছদ";
-  }, [loc.pathname, loc.category, loc.query, detailArticle]);
+  }, [loc.pathname, isEmergencyRoute, loc.category, loc.query, detailArticle]);
 
   const effectiveSettings = snapshot?.settings || DEFAULT_SETTINGS;
   const pageTitle = detailArticle
     ? `${detailArticle.title} — দৈনিক ফটিকছড়ি প্রবাহ`
     : loc.pathname.startsWith("/epaper")
     ? "ই-পেপার — দৈনিক ফটিকছড়ি প্রবাহ"
+    : isEmergencyRoute
+    ? "জরুরি সেবা — দৈনিক ফটিকছড়ি প্রবাহ"
     : loc.category
     ? `${loc.category} — দৈনিক ফটিকছড়ি প্রবাহ`
     : "দৈনিক ফটিকছড়ি প্রবাহ — Dainik Fatickchari Probaho";
@@ -315,6 +339,11 @@ export const PublicPortalRouter: React.FC = () => {
         <EPaperPageView
           articles={snapshot?.articles || []}
           selectedDate={loc.epaperDate}
+          settings={effectiveSettings}
+          onNavigate={navigate}
+        />
+      ) : isEmergencyRoute ? (
+        <EmergencyServicesView
           settings={effectiveSettings}
           onNavigate={navigate}
         />

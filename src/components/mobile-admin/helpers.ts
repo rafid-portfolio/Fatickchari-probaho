@@ -268,6 +268,7 @@ export function normalizeAdminSettingsRows(
   ga_property_id: string;
   site_url: string;
   google_site_verification: string;
+  emergency_services: string;
   updated_at?: string;
 } | null {
   if (!rows || rows.length === 0) return null;
@@ -319,6 +320,7 @@ export function normalizeAdminSettingsRows(
     ga_property_id: pick("ga_property_id"),
     site_url: pick("site_url"),
     google_site_verification: pick("google_site_verification"),
+    emergency_services: pick("emergency_services") || "[]",
     updated_at: String(defaultRow?.updated_at || "") || undefined,
   };
 }
@@ -358,6 +360,7 @@ export async function saveAdminSettingsToSupabase(
     ga_property_id?: string;
     site_url?: string;
     google_site_verification?: string;
+    emergency_services?: string;
   };
 
   // Build row payload containing only columns that exist (if known)
@@ -480,6 +483,64 @@ export async function saveArticleTagsToSettings(
         await client.from("settings").update({ value: cleanVal }).eq("key", tagKey);
       } else {
         await client.from("settings").insert({ key: tagKey, value: cleanVal });
+      }
+    }
+  } catch {
+    // Gracefully ignore if settings table lacks key/value schema
+  }
+}
+
+export function extractArticleVideosMapFromSettings(
+  rows: Record<string, unknown>[]
+): Record<string, string> {
+  const map: Record<string, string> = {};
+  for (const r of rows || []) {
+    if ("key" in r && "value" in r) {
+      const k = String(r.key || "").trim();
+      if (k.startsWith("article_video_")) {
+        const aid = k.slice("article_video_".length).trim();
+        const val = String(r.value ?? "").trim();
+        if (aid && val) {
+          map[aid] = val;
+        }
+      }
+    }
+  }
+  return map;
+}
+
+export async function saveArticleVideoToSettings(
+  client: SupabaseClient,
+  articleId: string | number,
+  videoUrl: string
+): Promise<void> {
+  const cleanId = String(articleId ?? "").trim();
+  if (!cleanId) return;
+  const videoKey = `article_video_${cleanId}`;
+  const cleanVal = videoUrl.trim();
+
+  try {
+    const checkRes = await client.from("settings").select("*").limit(5);
+    const rows = (!checkRes.error && Array.isArray(checkRes.data)
+      ? checkRes.data
+      : []) as Record<string, unknown>[];
+    const hasKvColumns = rows.length > 0 && "key" in rows[0] && "value" in rows[0];
+    if (!hasKvColumns) return;
+
+    if (!cleanVal) {
+      await client.from("settings").delete().eq("key", videoKey);
+      return;
+    }
+
+    const { error } = await client
+      .from("settings")
+      .upsert({ key: videoKey, value: cleanVal }, { onConflict: "key" });
+    if (error) {
+      const existing = await client.from("settings").select("key").eq("key", videoKey).maybeSingle();
+      if (existing.data) {
+        await client.from("settings").update({ value: cleanVal }).eq("key", videoKey);
+      } else {
+        await client.from("settings").insert({ key: videoKey, value: cleanVal });
       }
     }
   } catch {

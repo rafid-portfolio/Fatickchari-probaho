@@ -32,6 +32,7 @@ export interface PublicArticle {
   category: string;
   tags?: string | null;
   image_url: string | null;
+  video_url?: string | null;
   status: "published" | "draft";
   published_at?: string | null;
   created_at: string;
@@ -90,6 +91,7 @@ export interface PublicSettings {
   ga_property_id: string;
   site_url: string;
   google_site_verification: string;
+  emergency_services: string;
 }
 
 export interface PublicPortalSnapshot {
@@ -451,6 +453,7 @@ export const DEFAULT_SETTINGS: PublicSettings = {
   ga_property_id: "",
   site_url: "",
   google_site_verification: "",
+  emergency_services: "[]",
 };
 
 function normalizeAdRow(row: Record<string, unknown>): PublicAd | null {
@@ -530,6 +533,7 @@ function normalizeSettingsRows(rows: Record<string, unknown>[]): PublicSettings 
     ga_property_id: pickField("ga_property_id"),
     site_url: pickField("site_url"),
     google_site_verification: pickField("google_site_verification"),
+    emergency_services: pickField("emergency_services") || "[]",
   };
 }
 
@@ -540,6 +544,23 @@ function extractArticleTagsMap(rows: Record<string, unknown>[]): Record<string, 
       const k = String(r.key || "").trim();
       if (k.startsWith("article_tags_")) {
         const aid = k.slice("article_tags_".length).trim();
+        const val = String(r.value ?? "").trim();
+        if (aid && val) {
+          map[aid] = val;
+        }
+      }
+    }
+  }
+  return map;
+}
+
+function extractArticleVideosMap(rows: Record<string, unknown>[]): Record<string, string> {
+  const map: Record<string, string> = {};
+  for (const r of rows || []) {
+    if ("key" in r && "value" in r) {
+      const k = String(r.key || "").trim();
+      if (k.startsWith("article_video_")) {
+        const aid = k.slice("article_video_".length).trim();
         const val = String(r.value ?? "").trim();
         if (aid && val) {
           map[aid] = val;
@@ -580,6 +601,7 @@ export async function loadPublicPortalSnapshot(): Promise<PublicPortalSnapshot> 
         ? (settingsRes.data as Record<string, unknown>[])
         : [];
     const articleTagsMap = extractArticleTagsMap(settingsRows);
+    const articleVideosMap = extractArticleVideosMap(settingsRows);
 
     const articles =
       !articlesRes.error && Array.isArray(articlesRes.data)
@@ -589,6 +611,7 @@ export async function loadPublicPortalSnapshot(): Promise<PublicPortalSnapshot> 
               ...item,
               id: sid,
               tags: String(item.tags || articleTagsMap[sid] || "").trim(),
+              video_url: String(item.video_url || articleVideosMap[sid] || "").trim() || null,
               image_url: resolveMediaUrl(item.image_url),
             };
           })
@@ -610,6 +633,7 @@ export async function loadPublicPortalSnapshot(): Promise<PublicPortalSnapshot> 
             ...item,
             id: sid,
             tags: String(item.tags || articleTagsMap[sid] || "").trim(),
+            video_url: String(item.video_url || articleVideosMap[sid] || "").trim() || null,
             image_url: resolveMediaUrl(item.image_url),
           };
         });
@@ -711,6 +735,7 @@ export async function loadSinglePublicArticleDetailed(
         ? (settingsRes.data as Record<string, unknown>[])
         : [];
     const tagsMap = extractArticleTagsMap(settingsRows);
+    const videosMap = extractArticleVideosMap(settingsRows);
 
     return {
       status: "found",
@@ -718,6 +743,7 @@ export async function loadSinglePublicArticleDetailed(
         ...row,
         id: sid,
         tags: String(row.tags || tagsMap[sid] || "").trim(),
+        video_url: String(row.video_url || videosMap[sid] || "").trim() || null,
         image_url: resolveMediaUrl(row.image_url),
       },
       errorMessage: null,

@@ -1752,6 +1752,37 @@ export default async function handler(req: VercelReq, res: VercelRes) {
     bodyObj = req.body as Record<string, unknown>;
   }
 
+  if (bodyObj.action === "proxy_image") {
+    const rawImgUrl = String(bodyObj.url || "")
+      .replace(/[\u200B-\u200F\uFEFF]/g, "")
+      .trim();
+    if (!rawImgUrl) {
+      res.status(400).json({ ok: false, error: "ছবির বৈধ লিংক দিন।" });
+      return;
+    }
+    try {
+      const safeImgUrl = normalizeTargetUrl(rawImgUrl);
+      if (
+        (safeImgUrl.protocol !== "http:" && safeImgUrl.protocol !== "https:") ||
+        isBlockedPrivateHost(safeImgUrl.hostname)
+      ) {
+        res.status(400).json({ ok: false, error: "এই ছবির লিংকটি অনুমোদিত নয়।" });
+        return;
+      }
+      const isFbImg = isFacebookHostname(safeImgUrl.hostname);
+      const imageDataUrl = await fetchImageAsDataUrl(safeImgUrl.toString(), isFbImg);
+      if (!imageDataUrl) {
+        res.status(200).json({ ok: false, error: "ছবিটি লোড করা যায়নি।" });
+        return;
+      }
+      res.status(200).json({ ok: true, image_data_url: imageDataUrl });
+      return;
+    } catch {
+      res.status(400).json({ ok: false, error: "ছবির লিংকটি সঠিক নয়।" });
+      return;
+    }
+  }
+
   const rawUrl = String(bodyObj.url || "")
     .replace(/[\u200B-\u200F\uFEFF]/g, "")
     .trim();

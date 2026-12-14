@@ -7,6 +7,7 @@ import {
   PublicArticle,
   PublicPortalSnapshot,
 } from "../../lib/publicPortalData";
+import { parseVideoEmbedInfo } from "../../lib/videoUtils";
 import { HeroSlider } from "./HeroSlider";
 import { PortalAdSlot } from "./PortalAdSlot";
 import { PortalPhoto } from "./PortalPhoto";
@@ -83,7 +84,11 @@ export const PublicHomeView: React.FC<PublicHomeViewProps> = ({
                     onClick={(e) => handleLink(e, href)}
                     className="fp-photo-box fp-ratio-16-10"
                   >
-                    <PortalPhoto src={item.image_url} alt={item.title} />
+                    <PortalPhoto
+                      src={item.image_url}
+                      alt={item.title}
+                      isVideo={parseVideoEmbedInfo(item.video_url).valid}
+                    />
                   </a>
                   <h2 className="fp-card-title">
                     <a href={href} onClick={(e) => handleLink(e, href)}>
@@ -124,9 +129,12 @@ export const PublicHomeView: React.FC<PublicHomeViewProps> = ({
   const side2Ad = ads.side2?.active && ads.side2?.img ? ads.side2 : undefined;
   const hasSideAds = Boolean(sideAd || side2Ad);
 
-  // 4. Row of 4 small stories + 8 equal photo cards
+  // 4. Row of 4 small stories + 8 equal photo cards + video stories
   const stripFour = articles.slice(4, 8);
   const gridEight = articles.slice(8, 16);
+  const videoArticles = articles
+    .filter((a) => parseVideoEmbedInfo(a.video_url).valid)
+    .slice(0, 8);
 
   const activeCategories = parseCategoriesList(settings.categories);
 
@@ -166,7 +174,11 @@ export const PublicHomeView: React.FC<PublicHomeViewProps> = ({
           onClick={(e) => handleLink(e, href)}
           className="fp-photo-box fp-ratio-16-10"
         >
-          <PortalPhoto src={item.image_url} alt={item.title} />
+          <PortalPhoto
+            src={item.image_url}
+            alt={item.title}
+            isVideo={parseVideoEmbedInfo(item.video_url).valid}
+          />
         </a>
         <h3 className="fp-card-title">
           <a href={href} onClick={(e) => handleLink(e, href)}>
@@ -201,7 +213,11 @@ export const PublicHomeView: React.FC<PublicHomeViewProps> = ({
             onClick={(e) => handleLink(e, leadHref)}
             className="fp-cat-lead"
           >
-            <PortalPhoto src={lead.image_url} alt={lead.title} />
+            <PortalPhoto
+              src={lead.image_url}
+              alt={lead.title}
+              isVideo={parseVideoEmbedInfo(lead.video_url).valid}
+            />
             <span className="fp-photo-scrim" aria-hidden="true" />
             <h3 className="fp-cat-lead-title">{lead.title}</h3>
           </a>
@@ -229,7 +245,11 @@ export const PublicHomeView: React.FC<PublicHomeViewProps> = ({
                   onClick={(e) => handleLink(e, href)}
                   className="fp-cat-thumb"
                 >
-                  <PortalPhoto src={story.image_url} alt={story.title} />
+                  <PortalPhoto
+                    src={story.image_url}
+                    alt={story.title}
+                    isVideo={parseVideoEmbedInfo(story.video_url).valid}
+                  />
                 </a>
                 <div className="fp-cat-row-body">
                   <h3 className="fp-cat-row-title">
@@ -411,6 +431,16 @@ export const PublicHomeView: React.FC<PublicHomeViewProps> = ({
 
         <PortalAdSlot ad={ads.mid} wrapped />
 
+        {videoArticles.length > 0 && (
+          <section className="fp-sec">
+            <h2 className="fp-sec-heading">
+              <span>ভিডিও</span>
+              <span className="fp-sec-arrow" aria-hidden="true">»</span>
+            </h2>
+            <div className="fp-grid-4">{videoArticles.map(renderSmallPhotoCard)}</div>
+          </section>
+        )}
+
         {/* 5. ফটিকছড়ি: big lead left + 2x2 right */}
         {fatikLead && (
           <section className="fp-sec">
@@ -431,7 +461,11 @@ export const PublicHomeView: React.FC<PublicHomeViewProps> = ({
                   onClick={(e) => handleLink(e, getArticlePermalinkPath(fatikLead))}
                   className="fp-photo-box fp-ratio-16-10"
                 >
-                  <PortalPhoto src={fatikLead.image_url} alt={fatikLead.title} />
+                  <PortalPhoto
+                    src={fatikLead.image_url}
+                    alt={fatikLead.title}
+                    isVideo={parseVideoEmbedInfo(fatikLead.video_url).valid}
+                  />
                 </a>
                 <h3 className="fp-lead-title">
                   <a
@@ -474,7 +508,11 @@ export const PublicHomeView: React.FC<PublicHomeViewProps> = ({
                     onClick={(e) => handleLink(e, getArticlePermalinkPath(ctgList[0]))}
                     className="fp-photo-box fp-ratio-16-10"
                   >
-                    <PortalPhoto src={ctgList[0].image_url} alt={ctgList[0].title} />
+                    <PortalPhoto
+                      src={ctgList[0].image_url}
+                      alt={ctgList[0].title}
+                      isVideo={parseVideoEmbedInfo(ctgList[0].video_url).valid}
+                    />
                   </a>
                   <h3 className="fp-lead-title">
                     <a
@@ -499,7 +537,11 @@ export const PublicHomeView: React.FC<PublicHomeViewProps> = ({
                     onClick={(e) => handleLink(e, getArticlePermalinkPath(ctgList[0]))}
                     className="fp-photo-box fp-ratio-16-10"
                   >
-                    <PortalPhoto src={ctgList[0].image_url} alt={ctgList[0].title} />
+                    <PortalPhoto
+                      src={ctgList[0].image_url}
+                      alt={ctgList[0].title}
+                      isVideo={parseVideoEmbedInfo(ctgList[0].video_url).valid}
+                    />
                   </a>
                   <h3 className="fp-lead-title">
                     <a
@@ -543,7 +585,11 @@ export const PublicHomeView: React.FC<PublicHomeViewProps> = ({
                       onClick={(e) => handleLink(e, href)}
                       className="fp-sports-thumb"
                     >
-                      <PortalPhoto src={item.image_url} alt={item.title} />
+                      <PortalPhoto
+                        src={item.image_url}
+                        alt={item.title}
+                        isVideo={parseVideoEmbedInfo(item.video_url).valid}
+                      />
                     </a>
                     <div className="fp-sports-body">
                       <h3 className="fp-sports-title">

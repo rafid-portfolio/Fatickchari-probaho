@@ -126,6 +126,7 @@ export default async function handler(req: VercelReq, res: VercelRes) {
   const urls = [
     `  <url>\n    <loc>${escapeXml(siteOrigin)}/</loc>\n    <lastmod>${nowIso}</lastmod>\n    <changefreq>always</changefreq>\n    <priority>1.0</priority>\n  </url>`,
     `  <url>\n    <loc>${escapeXml(siteOrigin)}/epaper</loc>\n    <lastmod>${nowIso}</lastmod>\n    <changefreq>daily</changefreq>\n    <priority>0.8</priority>\n  </url>`,
+    `  <url>\n    <loc>${escapeXml(siteOrigin)}/emergency</loc>\n    <lastmod>${nowIso}</lastmod>\n    <changefreq>weekly</changefreq>\n    <priority>0.7</priority>\n  </url>`,
     ...articles.map((a) => {
       const loc = encodeURI(`${siteOrigin}${buildArticlePermalinkPath(a)}`);
       const lastMod = new Date(a.updated_at || a.created_at || Date.now()).toISOString();

@@ -30,11 +30,11 @@ import { AdsTab } from "./AdsTab";
 import { AnalyticsTab } from "./AnalyticsTab";
 import { SettingsTab } from "./SettingsTab";
 import { StoryEditorSheet } from "./StoryEditorSheet";
-import { FacebookPageImportModal } from "./FacebookPageImportModal";
 import {
   buildArticlePermalink,
   copyTextToClipboard,
   extractArticleTagsMapFromSettings,
+  extractArticleVideosMapFromSettings,
   formatRelativeTimeBn,
   getDhakaTodayKey,
   isTodayLocal,
@@ -102,7 +102,6 @@ export const MobileAdminApp: React.FC = () => {
     return false;
   });
   const [editingArticle, setEditingArticle] = useState<AdminArticle | null>(null);
-  const [fbPageModalOpen, setFbPageModalOpen] = useState(false);
 
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -299,12 +298,14 @@ export const MobileAdminApp: React.FC = () => {
 
       const settingsRows = (settingsRes.data as Record<string, unknown>[]) || [];
       const articleTagsMap = extractArticleTagsMapFromSettings(settingsRows);
+      const articleVideosMap = extractArticleVideosMapFromSettings(settingsRows);
       const loadedArticles = ((articlesRes.data as AdminArticle[]) || []).map((item) => {
         const sid = String(item.id);
         return {
           ...item,
           id: sid,
           tags: item.tags || articleTagsMap[sid] || "",
+          video_url: item.video_url || articleVideosMap[sid] || "",
         };
       });
       const loadedSettings = normalizeAdminSettingsRows(settingsRows);
@@ -635,23 +636,6 @@ export const MobileAdminApp: React.FC = () => {
 
             <button
               type="button"
-              className="ma-btn-secondary"
-              style={{
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                gap: 8,
-                borderColor: "rgba(24, 119, 242, 0.35)",
-                color: "#1877f2",
-                fontWeight: 700,
-              }}
-              onClick={() => setFbPageModalOpen(true)}
-            >
-              <span>Facebook পেজ থেকে সব খবর (১ ক্লিক)</span>
-            </button>
-
-            <button
-              type="button"
               className="ma-ga-status-banner"
               onClick={() => setActiveTab("analytics")}
             >
@@ -725,23 +709,6 @@ export const MobileAdminApp: React.FC = () => {
 
         {activeTab === "news" && (
           <div className="ma-stack">
-            <button
-              type="button"
-              className="ma-btn-secondary"
-              style={{
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                gap: 8,
-                borderColor: "rgba(24, 119, 242, 0.35)",
-                color: "#1877f2",
-                fontWeight: 700,
-              }}
-              onClick={() => setFbPageModalOpen(true)}
-            >
-              <span>Facebook পেজ থেকে সব খবর (১ ক্লিক)</span>
-            </button>
-
             <div className="ma-search-wrap">
               <span className="ma-search-icon" aria-hidden="true">
                 <SearchIcon />
@@ -888,20 +855,6 @@ export const MobileAdminApp: React.FC = () => {
           categories={activeCategories}
           siteUrl={settings?.site_url}
           onClose={() => setEditorOpen(false)}
-          onSaved={async (msg) => {
-            await loadAllData();
-            showToast(msg);
-          }}
-          onToast={showToast}
-        />
-      )}
-
-      {fbPageModalOpen && (
-        <FacebookPageImportModal
-          existingArticles={articles}
-          categories={activeCategories}
-          defaultFacebookUrl={settings?.facebook}
-          onClose={() => setFbPageModalOpen(false)}
           onSaved={async (msg) => {
             await loadAllData();
             showToast(msg);

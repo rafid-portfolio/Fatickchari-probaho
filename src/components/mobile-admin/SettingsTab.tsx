@@ -1,6 +1,11 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { AdminSettings, supabase } from "../../lib/supabaseClient";
 import {
+  EmergencyServiceItem,
+  parseEmergencyServicesJson,
+  serializeEmergencyServices,
+} from "../../lib/emergencyServices";
+import {
   ADMIN_CATEGORIES,
   ADMIN_SECURITY_LOCK_SQL,
   copyTextToClipboard,
@@ -48,6 +53,14 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   const [googleSiteVerification, setGoogleSiteVerification] = useState(
     settings?.google_site_verification || ""
   );
+  const [emergencyList, setEmergencyList] = useState<EmergencyServiceItem[]>(() =>
+    parseEmergencyServicesJson(settings?.emergency_services)
+  );
+  const [newEmName, setNewEmName] = useState("");
+  const [newEmCategory, setNewEmCategory] = useState("");
+  const [newEmPhone, setNewEmPhone] = useState("");
+  const [newEmNote, setNewEmNote] = useState("");
+  const [showEmergencySql, setShowEmergencySql] = useState(false);
   const [saving, setSaving] = useState(false);
 
   // Security Center states
@@ -81,6 +94,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
     setFacebook(settings?.facebook || "");
     setSiteUrl(settings?.site_url || DEFAULT_PUBLIC_SITE_URL);
     setGoogleSiteVerification(settings?.google_site_verification || "");
+    setEmergencyList(parseEmergencyServicesJson(settings?.emergency_services));
   }, [settings]);
 
   const refreshMfaFactors = useCallback(async () => {
@@ -138,6 +152,53 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
     setCategoriesList((prev) => prev.filter((_, idx) => idx !== index));
   };
 
+  const handleAddEmergency = () => {
+    const cleanName = newEmName.trim();
+    const cleanPhone = newEmPhone.trim();
+    if (!cleanName || !cleanPhone) {
+      onToast("সেবার নাম ও ফোন নম্বর দিন");
+      return;
+    }
+    setEmergencyList((prev) => [
+      ...prev,
+      {
+        id: `em-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        name: cleanName,
+        category: newEmCategory.trim(),
+        phone: cleanPhone,
+        note: newEmNote.trim(),
+      },
+    ]);
+    setNewEmName("");
+    setNewEmCategory("");
+    setNewEmPhone("");
+    setNewEmNote("");
+  };
+
+  const handleUpdateEmergency = (
+    index: number,
+    patch: Partial<EmergencyServiceItem>
+  ) => {
+    setEmergencyList((prev) =>
+      prev.map((item, idx) => (idx === index ? { ...item, ...patch } : item))
+    );
+  };
+
+  const handleMoveEmergency = (index: number, delta: -1 | 1) => {
+    const target = index + delta;
+    if (target < 0 || target >= emergencyList.length) return;
+    setEmergencyList((prev) => {
+      const copy = [...prev];
+      const [moved] = copy.splice(index, 1);
+      copy.splice(target, 0, moved);
+      return copy;
+    });
+  };
+
+  const handleDeleteEmergency = (index: number) => {
+    setEmergencyList((prev) => prev.filter((_, idx) => idx !== index));
+  };
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!supabase) return;
@@ -165,6 +226,23 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
       cleanedCategories.length > 0 ? cleanedCategories : [...ADMIN_CATEGORIES];
     setCategoriesList(finalCategories);
 
+    const nextEmergencyList = [...emergencyList];
+    if (newEmName.trim() && newEmPhone.trim()) {
+      nextEmergencyList.push({
+        id: `em-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        name: newEmName.trim(),
+        category: newEmCategory.trim(),
+        phone: newEmPhone.trim(),
+        note: newEmNote.trim(),
+      });
+      setEmergencyList(nextEmergencyList);
+      setNewEmName("");
+      setNewEmCategory("");
+      setNewEmPhone("");
+      setNewEmNote("");
+    }
+    const serializedEmergency = serializeEmergencyServices(nextEmergencyList);
+
     setSaving(true);
     try {
       const { usedFallback } = await saveAdminSettingsToSupabase(supabase, {
@@ -182,12 +260,14 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
         google_site_verification: googleSiteVerification.trim(),
         ga_measurement_id: settings?.ga_measurement_id || "",
         ga_property_id: settings?.ga_property_id || "",
+        emergency_services: serializedEmergency,
       });
 
+      setShowEmergencySql(usedFallback);
       await onSaved();
       onToast(
         usedFallback
-          ? "সেটিংস সেভ হয়েছে (সম্পূর্ণ ফিচারের জন্য schema.sql আপডেট করুন)"
+          ? "সেটিংস সেভ হয়েছে (জরুরি সেবা ও ভিডিও সংরক্ষণের জন্য নিচের SQL আপডেট করুন)"
           : "সেটিংস সংরক্ষিত হয়েছে"
       );
     } catch (err) {
@@ -431,6 +511,172 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
 
           <p className="ma-muted-note">
             পাবলিক মেনু ও নতুন খবর লেখার ক্যাটাগরি এখান থেকে সরাসরি নিয়ন্ত্রিত হবে। পরিবর্তন শেষে নিচে &quot;সংরক্ষণ করুন&quot; চাপুন।
+          </p>
+        </section>
+
+        <section className="ma-card" aria-label="জরুরি সেবা নম্বরসমূহ">
+          <div className="ma-cat-header-row">
+            <label htmlFor="em-new-name" className="ma-label ma-cat-header-label">
+              জরুরি সেবা নম্বরসমূহ (/emergency পাতা)
+            </label>
+          </div>
+
+          <div className="ma-stack" style={{ gap: 8, marginBottom: 12 }}>
+            <div className="ma-row-2">
+              <input
+                id="em-new-name"
+                type="text"
+                className="ma-input"
+                placeholder="সেবার নাম (যেমন: ফায়ার সার্ভিস)"
+                value={newEmName}
+                onChange={(e) => setNewEmName(e.target.value)}
+              />
+              <input
+                type="tel"
+                className="ma-input"
+                placeholder="ফোন নম্বর"
+                value={newEmPhone}
+                onChange={(e) => setNewEmPhone(e.target.value)}
+              />
+            </div>
+            <div className="ma-row-2">
+              <input
+                type="text"
+                className="ma-input"
+                placeholder="ধরন/এলাকা (ঐচ্ছিক)"
+                value={newEmCategory}
+                onChange={(e) => setNewEmCategory(e.target.value)}
+              />
+              <input
+                type="text"
+                className="ma-input"
+                placeholder="সংক্ষিপ্ত তথ্য (ঐচ্ছিক)"
+                value={newEmNote}
+                onChange={(e) => setNewEmNote(e.target.value)}
+              />
+            </div>
+            <button
+              type="button"
+              className="ma-btn-secondary"
+              onClick={handleAddEmergency}
+            >
+              + জরুরি নম্বর যোগ করুন
+            </button>
+          </div>
+
+          {emergencyList.length === 0 ? (
+            <p className="ma-muted-note" style={{ marginTop: 0 }}>
+              এখনো কোনো জরুরি নম্বর যোগ করা হয়নি। ওপরের ঘরে নাম ও নম্বর লিখে যোগ করুন এবং নিচে &quot;সংরক্ষণ করুন&quot; চাপুন।
+            </p>
+          ) : (
+            <div className="ma-cat-list">
+              {emergencyList.map((em, idx) => (
+                <div
+                  key={em.id}
+                  style={{
+                    border: "1px solid var(--ma-border)",
+                    borderRadius: 10,
+                    padding: 10,
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 8,
+                    backgroundColor: "#fafafa",
+                  }}
+                >
+                  <div className="ma-cat-item">
+                    <div className="ma-cat-order-btns">
+                      <button
+                        type="button"
+                        className="ma-cat-icon-btn"
+                        onClick={() => handleMoveEmergency(idx, -1)}
+                        disabled={idx === 0}
+                        aria-label="উপরে তুলুন"
+                      >
+                        ↑
+                      </button>
+                      <button
+                        type="button"
+                        className="ma-cat-icon-btn"
+                        onClick={() => handleMoveEmergency(idx, 1)}
+                        disabled={idx === emergencyList.length - 1}
+                        aria-label="নিচে নামান"
+                      >
+                        ↓
+                      </button>
+                    </div>
+                    <input
+                      type="text"
+                      className="ma-input ma-cat-edit-input"
+                      value={em.name}
+                      placeholder="সেবার নাম"
+                      onChange={(e) =>
+                        handleUpdateEmergency(idx, { name: e.target.value })
+                      }
+                    />
+                    <button
+                      type="button"
+                      className="ma-cat-del-btn"
+                      onClick={() => handleDeleteEmergency(idx)}
+                      aria-label="নম্বর মুছুন"
+                    >
+                      ×
+                    </button>
+                  </div>
+                  <div className="ma-row-2">
+                    <input
+                      type="tel"
+                      className="ma-input ma-cat-edit-input"
+                      value={em.phone}
+                      placeholder="ফোন নম্বর"
+                      onChange={(e) =>
+                        handleUpdateEmergency(idx, { phone: e.target.value })
+                      }
+                    />
+                    <input
+                      type="text"
+                      className="ma-input ma-cat-edit-input"
+                      value={em.category}
+                      placeholder="ধরন/এলাকা"
+                      onChange={(e) =>
+                        handleUpdateEmergency(idx, { category: e.target.value })
+                      }
+                    />
+                  </div>
+                  <input
+                    type="text"
+                    className="ma-input ma-cat-edit-input"
+                    value={em.note}
+                    placeholder="সংক্ষিপ্ত তথ্য (ঐচ্ছিক)"
+                    onChange={(e) =>
+                      handleUpdateEmergency(idx, { note: e.target.value })
+                    }
+                  />
+                </div>
+              ))}
+            </div>
+          )}
+
+          {showEmergencySql && (
+            <div className="ma-sec-sql-wrap" style={{ marginTop: 10 }}>
+              <pre className="ma-sql-pre">{`alter table public.settings add column if not exists emergency_services text not null default '[]';\nalter table public.articles add column if not exists video_url text not null default '';`}</pre>
+              <button
+                type="button"
+                className="ma-btn-secondary ma-sql-copy-btn"
+                onClick={() =>
+                  void copyTextToClipboard(
+                    "alter table public.settings add column if not exists emergency_services text not null default '[]';\nalter table public.articles add column if not exists video_url text not null default '';"
+                  ).then((ok) =>
+                    onToast(ok ? "SQL কপি হয়েছে" : "SQL কপি করা যায়নি")
+                  )
+                }
+              >
+                SQL কপি করুন
+              </button>
+            </div>
+          )}
+
+          <p className="ma-muted-note">
+            কোনো নম্বর স্বয়ংক্রিয়ভাবে বসানো হয় না—আপনার সংরক্ষিত নম্বরগুলোই ওয়েবসাইটের জরুরি সেবা পাতায় দেখাবে।
           </p>
         </section>
 
