@@ -459,3 +459,134 @@ export function parsePastedNewsText(
     firstUrl,
   };
 }
+
+export interface BulkPageParsedPost {
+  externalId: string;
+  title: string;
+  body: string;
+  tags: string;
+  categoryHint: string | null;
+  imageUrl: string | null;
+  sourceUrl: string | null;
+  publishedAt: string | null;
+}
+
+const FB_FEED_PAGE_HEADER_RE =
+  /^(?:দৈনিক ফটিকছড়ি প্রবাহ|দৈনিক ফটিকছড়ি প্রবাহ|Dainik Fatickchari Probaho|Fatickchari Probaho)\s*(?:·.*)?$/iu;
+
+const FB_FEED_UI_NOISE_RE =
+  /^(?:home|posts|about|mentions|reviews|followers|photos|videos|reels|events|more|intro|details|see all|see more|see less|আরও দেখুন|আরও পড়ুন|আরও পড়ুন|page\s*·.*|.*followers?.*following|.*\btalking about this\b.*|write a comment\.{0,3}|মন্তব্য লিখুন\.{0,3}|view more comments.*|view \d+ more comments.*|most relevant|newest|all comments|create new account|forgot password\??|meta ©.*|privacy\s*·\s*terms.*|sponsored|suggested for you|live|reels and short videos|not yet rated.*|always open|message|whatsapp|send message|call now|learn more|follow|following|liked|invite friends)$/iu;
+
+const FB_FEED_ACTION_WORD_RE =
+  /^(?:like|comment|share|send|copy link|লাইক|মন্তব্য|শেয়ার|শেয়ার)$/iu;
+
+export function parseBulkFacebookFeedText(
+  rawText: string,
+  allowedCategories: string[] = []
+): BulkPageParsedPost[] {
+  const normalized = String(rawText || "")
+    .replace(/\r\n/g, "\n")
+    .replace(/[\u200B\u200E\u200F\uFEFF]/g, "")
+    .trim();
+  if (!normalized) return [];
+
+  const lines = normalized.split("\n").map((l) => l.trim());
+  const chunks: string[][] = [];
+  let current: string[] = [];
+
+  const flushChunk = () => {
+    const cleanedLines = current.filter(Boolean);
+    if (cleanedLines.length > 0) {
+      chunks.push(cleanedLines);
+    }
+    current = [];
+  };
+
+  let consecutiveActions = 0;
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (!line) continue;
+
+    // Explicit separator lines
+    if (/^(?:[-=*_]{3,})$/.test(line)) {
+      flushChunk();
+      consecutiveActions = 0;
+      continue;
+    }
+
+    // Page name header marks the start of a new post if current chunk already has real content
+    if (FB_FEED_PAGE_HEADER_RE.test(line)) {
+      if (current.join(" ").length >= 45) {
+        flushChunk();
+      }
+      consecutiveActions = 0;
+      continue;
+    }
+
+    // Action bar cluster (Like / Comment / Share) ends a post
+    if (FB_FEED_ACTION_WORD_RE.test(line)) {
+      consecutiveActions += 1;
+      if (consecutiveActions >= 2 && current.join(" ").length >= 45) {
+        flushChunk();
+        consecutiveActions = 0;
+      }
+      continue;
+    }
+    consecutiveActions = 0;
+
+    // Strip sidebar / feed navigation / reaction count chrome
+    if (FB_FEED_UI_NOISE_RE.test(line)) continue;
+    if (FB_TIMESTAMP_OR_UI_LINE_RE.test(line)) {
+      const looksLikeTimeLine = /(?:ago|yesterday|just now|এইমাত্র|গতকাল|আগে|পূর্বে|january|february|march|april|may|june|july|august|september|october|november|december|\d+\s*[smhdwy]$)/i.test(
+        line
+      );
+      if (looksLikeTimeLine && current.join(" ").length >= 60) {
+        flushChunk();
+      }
+      continue;
+    }
+    if (isFacebookLoginBoilerplate(line) || isSystemImportNotice(line)) continue;
+    if (/^https?:\/\/(?:www\.|m\.|mbasic\.|l\.)?(?:facebook\.com|fb\.watch|fb\.com)\/\S+$/i.test(line)) {
+      continue;
+    }
+
+    current.push(line);
+  }
+  flushChunk();
+
+  const seenTitles = new Set<string>();
+  const results: BulkPageParsedPost[] = [];
+
+  for (let idx = 0; idx < chunks.length; idx++) {
+    const chunkText = chunks[idx].join("\n").trim();
+    if (chunkText.length < 30) continue;
+
+    const cleaned = cleanImportedNewsContent({
+      rawTitle: chunkText,
+      rawBody: chunkText,
+      allowedCategories,
+    });
+
+    if (!cleaned.title || cleaned.title.length < 10) continue;
+    if (!cleaned.body || cleaned.body.length < 18) continue;
+
+    const key = cleaned.title.replace(/\s+/g, " ").trim().toLowerCase();
+    if (seenTitles.has(key)) continue;
+    seenTitles.add(key);
+
+    results.push({
+      externalId: `bulk-${idx}-${key.slice(0, 24)}`,
+      title: cleaned.title,
+      body: cleaned.body,
+      tags: cleaned.tags,
+      categoryHint: cleaned.categoryHint,
+      imageUrl: null,
+      sourceUrl: null,
+      publishedAt: null,
+    });
+  }
+
+  return results;
+}
+

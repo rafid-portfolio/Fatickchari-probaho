@@ -619,6 +619,11 @@ async function startServer() {
     await importNewsHandler(req, res as unknown as Parameters<typeof importNewsHandler>[1]);
   });
 
+  app.post("/api/import-fb-page", async (req, res) => {
+    const { default: importFbPageHandler } = await import("./api/import-fb-page");
+    await importFbPageHandler(req, res as unknown as Parameters<typeof importFbPageHandler>[1]);
+  });
+
   const escapeXml = (val: string) =>
     String(val || "")
       .replace(/&/g, "&amp;")
