@@ -14,6 +14,7 @@ import {
   AnalyticsIcon,
   CheckIcon,
   CopyLinkIcon,
+  EmergencyIcon,
   ExternalLinkIcon,
   HomeIcon,
   ImagePlaceholderIcon,
@@ -28,6 +29,7 @@ import {
 import { AdminLoginScreen } from "./AdminLoginScreen";
 import { AdsTab } from "./AdsTab";
 import { AnalyticsTab } from "./AnalyticsTab";
+import { EmergencyTab } from "./EmergencyTab";
 import { SettingsTab } from "./SettingsTab";
 import { StoryEditorSheet } from "./StoryEditorSheet";
 import {
@@ -50,7 +52,7 @@ import { usePWAInstall } from "./usePWAInstall";
 const IDLE_TIMEOUT_MS = 30 * 60 * 1000;
 type SecurityGateState = "checking" | "verified" | "mfa_required";
 
-type AdminTab = "home" | "news" | "analytics" | "ads" | "settings";
+type AdminTab = "home" | "news" | "analytics" | "ads" | "emergency" | "settings";
 type StatusFilter = "all" | "published" | "draft";
 
 const TAB_TITLES: Record<AdminTab, string> = {
@@ -58,6 +60,7 @@ const TAB_TITLES: Record<AdminTab, string> = {
   news: "খবর",
   analytics: "পরিসংখ্যান",
   ads: "বিজ্ঞাপন",
+  emergency: "জরুরি সেবা",
   settings: "সেটিংস",
 };
 
@@ -69,7 +72,14 @@ export const MobileAdminApp: React.FC = () => {
   const [activeTab, setActiveTab] = useState<AdminTab>(() => {
     try {
       const saved = window.localStorage.getItem("fp_admin_active_tab_v1");
-      if (saved === "home" || saved === "news" || saved === "analytics" || saved === "ads" || saved === "settings") {
+      if (
+        saved === "home" ||
+        saved === "news" ||
+        saved === "analytics" ||
+        saved === "ads" ||
+        saved === "emergency" ||
+        saved === "settings"
+      ) {
         return saved;
       }
     } catch {
@@ -774,6 +784,15 @@ export const MobileAdminApp: React.FC = () => {
           <AdsTab ads={ads} onSaved={loadAllData} onToast={showToast} />
         )}
 
+        {activeTab === "emergency" && (
+          <EmergencyTab
+            settings={settings}
+            siteUrl={settings?.site_url}
+            onSaved={loadAllData}
+            onToast={showToast}
+          />
+        )}
+
         {activeTab === "settings" && (
           <SettingsTab
             settings={settings}
@@ -805,7 +824,7 @@ export const MobileAdminApp: React.FC = () => {
       )}
 
       <nav className="ma-tabbar" aria-label="প্রধান নেভিগেশন">
-        <div className="ma-tabbar-inner ma-tabbar-inner-5">
+        <div className="ma-tabbar-inner ma-tabbar-inner-6">
           <button
             type="button"
             className={`ma-tab-btn ${activeTab === "home" ? "ma-tab-btn-active" : ""}`}
@@ -837,6 +856,14 @@ export const MobileAdminApp: React.FC = () => {
           >
             <AdIcon />
             <span>বিজ্ঞাপন</span>
+          </button>
+          <button
+            type="button"
+            className={`ma-tab-btn ${activeTab === "emergency" ? "ma-tab-btn-active" : ""}`}
+            onClick={() => setActiveTab("emergency")}
+          >
+            <EmergencyIcon />
+            <span>জরুরি সেবা</span>
           </button>
           <button
             type="button"

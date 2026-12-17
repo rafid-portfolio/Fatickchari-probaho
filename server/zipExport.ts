@@ -2340,6 +2340,7 @@ export async function POST(req: NextRequest) {
     "src/components/mobile-admin/StoryEditorSheet.tsx",
     "src/components/mobile-admin/AnalyticsTab.tsx",
     "src/components/mobile-admin/AdsTab.tsx",
+    "src/components/mobile-admin/EmergencyTab.tsx",
     "src/components/mobile-admin/SettingsTab.tsx",
     "src/components/mobile-admin/MobileAdminApp.tsx",
   ];

@@ -1770,3 +1770,42 @@
   color: #8a4b00;
 }
 
+/* 6-Tab Bottom Bar & Dedicated Emergency Services Tab */
+.ma-tabbar-inner-6 {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+
+.ma-tabbar-inner-6 .ma-tab-btn {
+  font-size: 10.5px;
+  padding: 2px 1px;
+  white-space: nowrap;
+}
+
+.ma-em-open-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  text-decoration: none;
+  flex-shrink: 0;
+}
+
+.ma-em-form {
+  gap: 8px;
+}
+
+.ma-em-item-card {
+  border: 1px solid var(--ma-border);
+  border-radius: 10px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background-color: #fafafa;
+}
+
+.ma-em-save-btn {
+  width: 100%;
+  margin-top: 12px;
+}
+
+
