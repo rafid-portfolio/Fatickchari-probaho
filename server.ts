@@ -620,6 +620,14 @@ async function startServer() {
     await importNewsHandler(req, res as unknown as Parameters<typeof importNewsHandler>[1]);
   });
 
+  app.get("/api/video-meta", async (req, res) => {
+    const { default: videoMetaHandler } = await import("./api/video-meta");
+    await videoMetaHandler(
+      req as unknown as Parameters<typeof videoMetaHandler>[0],
+      res as unknown as Parameters<typeof videoMetaHandler>[1]
+    );
+  });
+
   const escapeXml = (val: string) =>
     String(val || "")
       .replace(/&/g, "&amp;")

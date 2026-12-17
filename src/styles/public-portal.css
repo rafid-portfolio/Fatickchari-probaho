@@ -2191,18 +2191,14 @@
 .fp-video-frame {
   position: relative;
   width: 100%;
-  aspect-ratio: 16 / 9;
+  max-width: var(--fp-video-maxw, 100%);
+  margin-left: auto;
+  margin-right: auto;
+  aspect-ratio: var(--fp-video-ratio, 16 / 9);
   border-radius: 2px;
   overflow: hidden;
   border: 1px solid var(--l);
   background-color: #111114;
-}
-
-.fp-video-frame--vertical {
-  max-width: 400px;
-  margin-left: auto;
-  margin-right: auto;
-  aspect-ratio: 9 / 16;
 }
 
 .fp-video-iframe {
@@ -2293,7 +2289,9 @@
 }
 
 .fp-video-footer-bar {
-  margin-top: 8px;
+  width: 100%;
+  max-width: var(--fp-video-maxw, 100%);
+  margin: 8px auto 0;
   display: flex;
   align-items: center;
   justify-content: flex-end;
@@ -2507,10 +2505,6 @@
 
   .fp-em-grid {
     grid-template-columns: 1fr;
-  }
-
-  .fp-video-frame--vertical {
-    max-width: 100%;
   }
 }
 

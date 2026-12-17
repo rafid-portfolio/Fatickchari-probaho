@@ -1027,7 +1027,7 @@ export const StoryEditorSheet: React.FC<StoryEditorSheetProps> = ({
                       ? "YouTube Shorts শনাক্ত হয়েছে (উল্লম্ব ৯:১৬ প্লেয়ার)"
                       : "YouTube ভিডিও শনাক্ত হয়েছে"
                     : info.isVertical
-                    ? "Facebook রিল শনাক্ত হয়েছে (উল্লম্ব ৯:১৬ প্লেয়ার)"
+                    ? "Facebook রিল শনাক্ত হয়েছে (ভিডিওর প্রকৃত মাপ অনুযায়ী প্লেয়ার বসবে)"
                     : "Facebook ভিডিও শনাক্ত হয়েছে"}
                 </div>
               );
