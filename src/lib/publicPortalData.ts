@@ -92,6 +92,7 @@ export interface PublicSettings {
   site_url: string;
   google_site_verification: string;
   emergency_services: string;
+  ad_network_config: string;
 }
 
 export interface PublicPortalSnapshot {
@@ -454,6 +455,7 @@ export const DEFAULT_SETTINGS: PublicSettings = {
   site_url: "",
   google_site_verification: "",
   emergency_services: "[]",
+  ad_network_config: "",
 };
 
 function normalizeAdRow(row: Record<string, unknown>): PublicAd | null {
@@ -534,6 +536,7 @@ function normalizeSettingsRows(rows: Record<string, unknown>[]): PublicSettings 
     site_url: pickField("site_url"),
     google_site_verification: pickField("google_site_verification"),
     emergency_services: pickField("emergency_services") || "[]",
+    ad_network_config: pickField("ad_network_config"),
   };
 }
 

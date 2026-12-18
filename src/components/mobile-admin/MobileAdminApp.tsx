@@ -781,7 +781,12 @@ export const MobileAdminApp: React.FC = () => {
         )}
 
         {activeTab === "ads" && (
-          <AdsTab ads={ads} onSaved={loadAllData} onToast={showToast} />
+          <AdsTab
+            ads={ads}
+            settings={settings}
+            onSaved={loadAllData}
+            onToast={showToast}
+          />
         )}
 
         {activeTab === "emergency" && (

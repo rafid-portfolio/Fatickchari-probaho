@@ -79,11 +79,12 @@ export async function buildWebsiteZipBuffer(_db?: PortalDatabase): Promise<Buffe
 
 const cspHeader = [
   "default-src 'self'",
-  "script-src 'self' 'unsafe-inline' https://www.googletagmanager.com https://*.googletagmanager.com https://www.google-analytics.com https://*.google-analytics.com",
-  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+  "script-src 'self' 'unsafe-inline' https:",
+  "style-src 'self' 'unsafe-inline' https:",
   "font-src 'self' https://fonts.gstatic.com data:",
   "img-src 'self' https: data: blob:",
-  "connect-src 'self' https://*.supabase.co wss://*.supabase.co https://www.google-analytics.com https://*.google-analytics.com https://*.analytics.google.com https://www.googletagmanager.com https://*.googletagmanager.com",
+  "frame-src 'self' https:",
+  "connect-src 'self' https: wss://*.supabase.co",
   "frame-ancestors 'self'",
   "base-uri 'self'",
   "form-action 'self'",
@@ -233,6 +234,11 @@ export const supabase: SupabaseClient | null = isSupabaseConfigured
   const permalinkModule = readProjectFile("src/lib/articlePermalink.ts");
   if (permalinkModule) {
     zip.file(`${rootFolder}/src/lib/articlePermalink.ts`, permalinkModule);
+  }
+
+  const adNetworkModule = readProjectFile("src/lib/adNetwork.ts");
+  if (adNetworkModule) {
+    zip.file(`${rootFolder}/src/lib/adNetwork.ts`, adNetworkModule);
   }
 
   let dataModule = readProjectFile("src/lib/publicPortalData.ts");
@@ -588,6 +594,8 @@ export function NextAnalyticsBridge({
   const portalClientFiles = [
     "src/components/public-portal/PortalPhoto.tsx",
     "src/components/public-portal/PortalAdSlot.tsx",
+    "src/components/public-portal/AdNetworkSlot.tsx",
+    "src/components/public-portal/GlobalAdNetworkScripts.tsx",
     "src/components/public-portal/HeroSlider.tsx",
     "src/components/public-portal/EPaperPageView.tsx",
     "src/components/public-portal/PortalClientGuards.tsx",
@@ -649,6 +657,7 @@ import {
   parseCategoriesList,
   PublicSettings,
 } from "../../lib/publicPortalData";
+import { GlobalAdNetworkScripts } from "./GlobalAdNetworkScripts";
 import { NextAnalyticsBridge } from "./NextAnalyticsBridge";
 import { PortalClientGuards } from "./PortalClientGuards";
 
@@ -883,6 +892,7 @@ export function PortalShell({
           article={analyticsArticle}
         />
       </Suspense>
+      <GlobalAdNetworkScripts rawConfig={settings.ad_network_config} />
       <PortalClientGuards />
     </div>
   );
@@ -1129,6 +1139,7 @@ import {
 import { PortalShell } from "../../../components/public-portal/PortalShell";
 import { PortalPhoto } from "../../../components/public-portal/PortalPhoto";
 import { PortalAdSlot } from "../../../components/public-portal/PortalAdSlot";
+import { AdNetworkSlot } from "../../../components/public-portal/AdNetworkSlot";
 import { ViewCounter } from "../../../components/public-portal/ViewCounter";
 import { ArticleShareBar } from "../../../components/public-portal/ArticleShareBar";
 import { NextRetryReloadButton } from "../../../components/public-portal/NextRetryReloadButton";
@@ -1437,6 +1448,10 @@ export default async function NewsDetailPage({
         </div>
 
         <PortalAdSlot ad={snapshot.ads.article} wrapped />
+        <AdNetworkSlot rawConfig={snapshot.settings.ad_network_config} slot="banner320x50" wrapped />
+        <AdNetworkSlot rawConfig={snapshot.settings.ad_network_config} slot="banner300x250" wrapped />
+        <AdNetworkSlot rawConfig={snapshot.settings.ad_network_config} slot="nativeBanner" wrapped />
+        <AdNetworkSlot rawConfig={snapshot.settings.ad_network_config} slot="smartlink" wrapped />
 
         {(prevArticle || nextArticle) && (
           <nav className="fp-prev-next" aria-label="পূর্ববর্তী ও পরবর্তী সংবাদ">
@@ -2237,6 +2252,7 @@ export interface AdminSettings {
   ga_property_id?: string | null;
   site_url?: string | null;
   google_site_verification?: string | null;
+  ad_network_config?: string | null;
   updated_at?: string;
 }
 
@@ -2263,6 +2279,7 @@ export const supabase: SupabaseClient | null = isSupabaseConfigured
     "src/lib/newsImportParser.ts",
     "src/lib/emergencyServices.ts",
     "src/lib/videoUtils.ts",
+    "src/lib/adNetwork.ts",
   ];
   for (const rel of gaLibFiles) {
     const content = readProjectFile(rel);

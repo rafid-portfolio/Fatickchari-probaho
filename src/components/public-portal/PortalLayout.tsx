@@ -7,6 +7,7 @@ import {
   parseCategoriesList,
   PublicSettings,
 } from "../../lib/publicPortalData";
+import { GlobalAdNetworkScripts } from "./GlobalAdNetworkScripts";
 import { PortalClientGuards } from "./PortalClientGuards";
 
 interface PortalLayoutProps {
@@ -311,6 +312,7 @@ export const PortalLayout: React.FC<PortalLayoutProps> = ({
         </div>
       </footer>
 
+      <GlobalAdNetworkScripts rawConfig={settings.ad_network_config} />
       <PortalClientGuards />
     </div>
   );

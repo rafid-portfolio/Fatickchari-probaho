@@ -168,6 +168,7 @@ create table if not exists public.settings (
   site_url text not null default '',
   google_site_verification text not null default '',
   emergency_services text not null default '[]',
+  ad_network_config text not null default '',
   updated_at timestamptz not null default now()
 );
 
@@ -179,11 +180,12 @@ alter table public.settings add column if not exists ga_property_id text not nul
 alter table public.settings add column if not exists site_url text not null default '';
 alter table public.settings add column if not exists google_site_verification text not null default '';
 alter table public.settings add column if not exists emergency_services text not null default '[]';
+alter table public.settings add column if not exists ad_network_config text not null default '';
 
 insert into public.settings (
-  id, ticker, trending, categories, about, editor, address, email, phone, whatsapp, facebook, ga_measurement_id, ga_property_id, site_url, google_site_verification, emergency_services
+  id, ticker, trending, categories, about, editor, address, email, phone, whatsapp, facebook, ga_measurement_id, ga_property_id, site_url, google_site_verification, emergency_services, ad_network_config
 )
-values ('default', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '[]')
+values ('default', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '[]', '')
 on conflict (id) do nothing;
 
 -- Automatically keep updated_at fresh

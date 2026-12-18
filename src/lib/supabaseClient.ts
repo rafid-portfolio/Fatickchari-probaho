@@ -55,6 +55,7 @@ export interface AdminSettings {
   site_url?: string | null;
   google_site_verification?: string | null;
   emergency_services?: string | null;
+  ad_network_config?: string | null;
   updated_at?: string;
 }
 

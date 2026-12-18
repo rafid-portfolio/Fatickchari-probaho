@@ -1808,4 +1808,121 @@
   margin-top: 12px;
 }
 
+/* Adsterra / Ad Network 6-Unit Manager */
+.ma-adnet-hero-card {
+  border: 1px solid #fecaca;
+  background-color: #fffafa;
+}
 
+.ma-adnet-summary {
+  margin: 2px 0 0;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ma-red);
+}
+
+.ma-adnet-save-all {
+  width: auto;
+  min-height: 40px;
+  padding: 0 14px;
+  font-size: 13.5px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.ma-adnet-unit-card {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ma-adnet-unit-head {
+  min-width: 0;
+}
+
+.ma-adnet-unit-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ma-adnet-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  background-color: #f1f5f9;
+  color: #475569;
+  border: 1px solid #cbd5e1;
+}
+
+.ma-adnet-pill-on {
+  background-color: var(--ma-green-bg);
+  color: var(--ma-green-text);
+  border-color: #86efac;
+}
+
+.ma-adnet-unit-ids {
+  margin: 2px 0 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  color: var(--ma-muted);
+}
+
+.ma-adnet-textarea {
+  min-height: 82px;
+  resize: vertical;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.ma-adnet-sql-box {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid #fde68a;
+  background-color: #fffbeb;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ma-adnet-sql-title {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #92400e;
+}
+
+.ma-adnet-sql-code {
+  display: block;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  color: #1f2937;
+  background-color: #ffffff;
+  border: 1px solid #fcd34d;
+  border-radius: 8px;
+  padding: 8px 10px;
+  word-break: break-all;
+}
+
+.ma-adnet-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 8px 0 2px;
+  color: var(--ma-muted);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.ma-adnet-divider::before,
+.ma-adnet-divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background-color: var(--ma-border);
+}

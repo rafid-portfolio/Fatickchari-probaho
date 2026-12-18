@@ -14,6 +14,7 @@ import {
   trackArticleReadAnalytics,
 } from "../../lib/publicPortalData";
 import { buildVideoObjectJsonLd, parseVideoEmbedInfo } from "../../lib/videoUtils";
+import { AdNetworkSlot } from "./AdNetworkSlot";
 import { ArticleShareBar } from "./ArticleShareBar";
 import { LazyVideoPlayer } from "./LazyVideoPlayer";
 import { PortalAdSlot } from "./PortalAdSlot";
@@ -24,6 +25,7 @@ interface ArticleDetailViewProps {
   relatedArticles: PublicArticle[];
   allArticles?: PublicArticle[];
   articleAd?: PublicAd;
+  adNetworkConfig?: string | null;
   siteUrl?: string | null;
   onNavigate: (href: string) => void;
 }
@@ -33,6 +35,7 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
   relatedArticles,
   allArticles,
   articleAd,
+  adNetworkConfig,
   siteUrl,
   onNavigate,
 }) => {
@@ -363,6 +366,10 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
 
       {/* Middle-of-article Ad slot (supports image, text+link, or off) */}
       <PortalAdSlot ad={articleAd} wrapped />
+      <AdNetworkSlot rawConfig={adNetworkConfig} slot="banner320x50" wrapped />
+      <AdNetworkSlot rawConfig={adNetworkConfig} slot="banner300x250" wrapped />
+      <AdNetworkSlot rawConfig={adNetworkConfig} slot="nativeBanner" wrapped />
+      <AdNetworkSlot rawConfig={adNetworkConfig} slot="smartlink" wrapped />
 
       {/* Previous / Next 2-Column Article Navigation */}
       {(prevArticle || nextArticle) && (

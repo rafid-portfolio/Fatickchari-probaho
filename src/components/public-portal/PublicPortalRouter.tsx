@@ -360,6 +360,7 @@ export const PublicPortalRouter: React.FC = () => {
             )}
             allArticles={snapshot?.articles || []}
             articleAd={snapshot?.ads.article}
+            adNetworkConfig={effectiveSettings.ad_network_config}
             siteUrl={effectiveSettings.site_url}
             onNavigate={navigate}
           />

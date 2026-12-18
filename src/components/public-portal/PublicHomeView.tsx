@@ -7,7 +7,9 @@ import {
   PublicArticle,
   PublicPortalSnapshot,
 } from "../../lib/publicPortalData";
+import { isAdNetworkUnitActive, parseAdNetworkConfig } from "../../lib/adNetwork";
 import { parseVideoEmbedInfo } from "../../lib/videoUtils";
+import { AdNetworkSlot } from "./AdNetworkSlot";
 import { HeroSlider } from "./HeroSlider";
 import { PortalAdSlot } from "./PortalAdSlot";
 import { PortalPhoto } from "./PortalPhoto";
@@ -125,9 +127,11 @@ export const PublicHomeView: React.FC<PublicHomeViewProps> = ({
   const popularTabStories =
     popularArticles.length > 0 ? popularArticles.slice(0, 10) : latestTabStories;
 
+  const adNetConfig = parseAdNetworkConfig(settings.ad_network_config);
+  const hasBanner300 = isAdNetworkUnitActive(adNetConfig, "banner300x250");
   const sideAd = ads.side?.active && ads.side?.img ? ads.side : undefined;
   const side2Ad = ads.side2?.active && ads.side2?.img ? ads.side2 : undefined;
-  const hasSideAds = Boolean(sideAd || side2Ad);
+  const hasSideAds = Boolean(sideAd || side2Ad || hasBanner300);
 
   // 4. Row of 4 small stories + 8 equal photo cards + video stories
   const stripFour = articles.slice(4, 8);
@@ -408,11 +412,14 @@ export const PublicHomeView: React.FC<PublicHomeViewProps> = ({
                 <div className="fp-hero-ads">
                   <PortalAdSlot ad={sideAd} />
                   <PortalAdSlot ad={side2Ad} />
+                  <AdNetworkSlot rawConfig={settings.ad_network_config} slot="banner300x250" />
                 </div>
               )}
             </div>
           </section>
         )}
+
+        <AdNetworkSlot rawConfig={settings.ad_network_config} slot="banner320x50" wrapped />
 
         {/* 4. Row of 4 small stories, ad top, 2 rows (8) photo cards, ad mid */}
         {stripFour.length > 0 && (
@@ -430,6 +437,7 @@ export const PublicHomeView: React.FC<PublicHomeViewProps> = ({
         )}
 
         <PortalAdSlot ad={ads.mid} wrapped />
+        <AdNetworkSlot rawConfig={settings.ad_network_config} slot="nativeBanner" wrapped />
 
         {videoArticles.length > 0 && (
           <section className="fp-sec">
@@ -607,9 +615,10 @@ export const PublicHomeView: React.FC<PublicHomeViewProps> = ({
         </section>
       )}
 
-      {/* 8. Ad mid2 + rows of 3 category blocks */}
+      {/* 8. Ad mid2 + Smartlink + rows of 3 category blocks */}
       <div className="fp-wrap fp-main">
         <PortalAdSlot ad={ads.mid2} wrapped />
+        <AdNetworkSlot rawConfig={settings.ad_network_config} slot="smartlink" wrapped />
 
         {categoryGroups.map((group, idx) => (
           <section key={`cat-group-${idx}`} className="fp-sec">

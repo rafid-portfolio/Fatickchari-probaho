@@ -269,6 +269,7 @@ export function normalizeAdminSettingsRows(
   site_url: string;
   google_site_verification: string;
   emergency_services: string;
+  ad_network_config: string;
   updated_at?: string;
 } | null {
   if (!rows || rows.length === 0) return null;
@@ -321,6 +322,7 @@ export function normalizeAdminSettingsRows(
     site_url: pick("site_url"),
     google_site_verification: pick("google_site_verification"),
     emergency_services: pick("emergency_services") || "[]",
+    ad_network_config: pick("ad_network_config"),
     updated_at: String(defaultRow?.updated_at || "") || undefined,
   };
 }
@@ -361,6 +363,7 @@ export async function saveAdminSettingsToSupabase(
     site_url?: string;
     google_site_verification?: string;
     emergency_services?: string;
+    ad_network_config?: string;
   };
 
   // Build row payload containing only columns that exist (if known)
